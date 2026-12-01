@@ -818,6 +818,26 @@ class ServerTest(unittest.TestCase):
                 ctx.wrap_socket(raw)
         self.assert_server_alive()
 
+    def test_failed_handshake_is_logged_once(self):
+        """A connection that is not TLS: one log line for the failed
+        handshake, not a second one when the slot is closed."""
+        with socket.create_connection(("127.0.0.1", self.server.port), timeout=5) as raw:
+            raw.sendall(b"GET / HTTP/1.0\r\n\r\n")
+            raw.settimeout(5)
+            try:
+                while raw.recv(4096):
+                    pass
+            except OSError:
+                pass
+        deadline = time.monotonic() + 5
+        while (time.monotonic() < deadline
+               and "disconnected: TLS handshake failed" not in self.server_log_text()):
+            time.sleep(0.1)
+        self.assert_server_alive()
+        log = self.server_log_text()
+        self.assertIn("disconnected: TLS handshake failed", log)
+        self.assertEqual(log.count("TLS handshake with 127.0.0.1 failed"), 1, log[-2000:])
+
     def test_certificate_given_on_the_command_line(self):
         """--tls-cert/--tls-key replace the state directory pair, which is
         then not created."""
