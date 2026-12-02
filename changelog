@@ -1,3 +1,12 @@
+* Tue Dec 01 2026 DragonGL+ - 2026.12.01.01
+- SERVER: a connection whose TLS handshake failed (a port scanner, a
+  browser, an old client) was logged twice: closing the slot ran the
+  handshake again on the broken session. It now runs once, and the
+  failure is logged once.
+- DATA: description typos in bestiary.json ("from the the", "Rhino-Kin..",
+  "Type: Beast. .", "warrior warrior", "game game") and "the the" in the
+  spell Tsunami.
+
 * Fri Nov 27 2026 DragonGL+ - 2026.11.27.01
 - SHOPS: 'browse' and 'lore' show the whole item description again, over
   several lines, without the HTML of items.json ("<br />", "<td>"...):

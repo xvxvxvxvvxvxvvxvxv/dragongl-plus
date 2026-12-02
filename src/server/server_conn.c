@@ -190,6 +190,9 @@ static int conn_handshake(int slot, Conn *c) {
     if (!c->ssl || c->handshake_done) {
         return 1;
     }
+    if (c->tls_fatal) {
+        return -1; /* failed already (and logged): no second SSL_do_handshake */
+    }
     c->want_write = false;
     ERR_clear_error();
     int r = SSL_do_handshake(c->ssl);
