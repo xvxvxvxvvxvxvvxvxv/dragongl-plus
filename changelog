@@ -1,3 +1,15 @@
+* Wed Dec 02 2026 DragonGL+ - 2026.12.02.01
+- DATA: description typos in spells.json: "abilily" (Water Breathing,
+  Water Walk), "hovers in the for the duration" (Arcane Eye),
+  "w eapon", "w ithin", "th esame", "becom es", "throwor", "throwat",
+  "apperas", "Consititution", "levei", "rationg", "restured",
+  "suceeeds" and others; "lf you" (Mirror Image, Water Walk) and
+  "damage from the heal" (Water Walk); the same ones in LORE.md.
+- DATA: description typos in items.json ("thebarrier", "andceilings",
+  "throughthe", "imperceptable", "feint light", "eminates") and
+  bestiary.json ("lycantrophes", "paraylzes", "creatues", "muderous",
+  "exoeriments", "Unerrring"...). Names are unchanged.
+
 * Tue Dec 01 2026 DragonGL+ - 2026.12.01.01
 - SERVER: a connection whose TLS handshake failed (a port scanner, a
   browser, an old client) was logged twice: closing the slot ran the
