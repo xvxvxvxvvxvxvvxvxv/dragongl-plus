@@ -430,6 +430,8 @@ int test_social(void) {
 
     run(a, "invite dave");
     CHECK(said("not found online"), "invited nobody");
+    run(a, "invite alice");
+    CHECK(said("cannot invite yourself") && a->pending_invite[0] == '\0', "alice invited herself");
     run(b, "join");
     CHECK(said("No pending invitations"), "joined nothing");
     run(a, "invite bob");

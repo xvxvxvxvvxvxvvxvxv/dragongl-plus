@@ -353,6 +353,10 @@ bool cmd_invite(Client *c, const char *cmd, Game *game) {
     char target_name[32];
     strncpy(target_name, cmd + 7, 31);
     target_name[31] = '\0';
+    if (strcmp(c->username, target_name) == 0) {
+        send_text_to_client(c->sock, "[PARTY] You cannot invite yourself.");
+        return true;
+    }
     bool found = false;
     for (int i = 0; i < MAX_CLIENTS; i++) {
         if (game->clients[i].active && game->clients[i].authenticated &&
