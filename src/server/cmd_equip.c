@@ -177,16 +177,17 @@ bool cmd_remove(Client *c, const char *cmd, Game *game) {
     ItemInstance *sls[] = {&c->slot_head,   &c->slot_neck,   &c->slot_body,  &c->slot_back,
                            &c->slot_hand_r, &c->slot_hand_l, &c->slot_hands, &c->slot_arm_r,
                            &c->slot_arm_l,  &c->slot_feet};
-    /*The names of each slot; "arm" and "arms" take the right arm first.*/
+    /*The names of each slot, with the label 'inventory' shows ("R.HAND");
+     * "arm" and "arms" take the right arm first.*/
     const char *snames[] = {"head",
                             "neck",
                             "body",
                             "back",
-                            "hand_r",
-                            "hand_l",
+                            "hand_r|r.hand",
+                            "hand_l|l.hand",
                             "hands",
-                            "arm_r|right_arm|r.a|arm|arms",
-                            "arm_l|left_arm|l.a|arm|arms",
+                            "arm_r|r.arm|right_arm|r.a|arm|arms",
+                            "arm_l|l.arm|left_arm|l.a|arm|arms",
                             "feet"};
     ItemInstance *target_slot = NULL;
     int scount = 10;
