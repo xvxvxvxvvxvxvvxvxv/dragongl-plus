@@ -696,7 +696,7 @@ static void tile_presence(Game *game, int floor_id, int nx, int ny, char *out, s
 }
 
 #define EXAMINE_RULE                                                                               \
-    "+--------+-----------------------+-------------------------------------------------------+"
+    "+--------+--------------------------+-------------------------------------------------------+"
 
 /*examine: the tile underfoot and the eight around it, what mining each
  * could yield and what stands there; then whether you can dig.*/
@@ -705,7 +705,7 @@ bool cmd_examine(Client *c, const char *cmd, Game *game) {
     send_text_to_client(c->sock, "[DETAILED EXAMINATION] Around you (position %d, %d - floor %d)",
                         c->x, c->y, c->floor_id);
     send_text_to_client(c->sock, EXAMINE_RULE);
-    send_text_to_client(c->sock, "| %-6s | %-21s | %-53s |", "TILE", "GROUND / WALL",
+    send_text_to_client(c->sock, "| %-6s | %-24s | %-53s |", "TILE", "GROUND / WALL",
                         "MINING, AND WHO IS THERE");
     send_text_to_client(c->sock, EXAMINE_RULE);
 
@@ -724,7 +724,7 @@ bool cmd_examine(Client *c, const char *cmd, Game *game) {
         evaluate_digging_potential(nx, ny, c->floor_id, vt, mining, sizeof(mining));
         tile_presence(game, c->floor_id, nx, ny, presence, sizeof(presence));
         snprintf(combined, sizeof(combined), "%s%s", mining, presence);
-        send_text_to_client(c->sock, "| %-6s | %-21s | %-53s |", qnames[i], get_voxel_name_it(vt),
+        send_text_to_client(c->sock, "| %-6s | %-24s | %-53s |", qnames[i], get_voxel_name_it(vt),
                             combined);
     }
     send_text_to_client(c->sock, EXAMINE_RULE);

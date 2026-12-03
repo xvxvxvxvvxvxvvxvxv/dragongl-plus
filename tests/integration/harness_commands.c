@@ -421,6 +421,11 @@ int test_takeoff_by_slot_name(void) {
     run(c, "takeoff body");
     CHECK(c->slot_body.template_idx == -1 && c->backpack_count == 2,
           "an unidentified armor did not come off by its slot name");
+    /* The slot as 'inventory' labels it: "[R.HAND ]", "[L.HAND ]". */
+    c->slot_hand_l.template_idx = torch;
+    run(c, "takeoff L.HAND");
+    CHECK(c->slot_hand_l.template_idx == -1 && c->backpack_count == 3,
+          "the torch did not come off by the slot name 'inventory' shows");
     return 0;
 }
 
