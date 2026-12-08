@@ -401,9 +401,17 @@ bool cmd_identify(Client *c, const char *cmd, Game *game) {
         const char *arg = cmd + 9;
         if (isdigit(arg[0])) {
             int n = list_index(arg);
-            if (n >= 0 && n < c->backpack_count && !c->backpack[n].is_identified) {
-                target_idx = n;
+            if (n < 0 || n >= c->backpack_count) {
+                send_text_to_client(c->sock, "[ERROR] Invalid object number.");
+                return true;
             }
+            if (c->backpack[n].is_identified) {
+                char known[128];
+                get_full_item_name(&c->backpack[n], known, sizeof(known));
+                send_text_to_client(c->sock, "[ALCHEMIST] %s is already identified.", known);
+                return true;
+            }
+            target_idx = n;
         } else {
             /*An unidentified item whose name contains the text (the first
              * unidentified one when the text names none used to be taken).*/
@@ -412,6 +420,13 @@ bool cmd_identify(Client *c, const char *cmd, Game *game) {
                 if (!c->backpack[i].is_identified && strcasestr(iname, arg)) {
                     target_idx = i;
                 }
+            }
+            if (target_idx == -1 && arg[0] != '\0') {
+                send_text_to_client(c->sock,
+                                    "[ALCHEMIST] No unidentified item of your backpack is "
+                                    "called '%s'.",
+                                    arg);
+                return true;
             }
         }
     } else {
