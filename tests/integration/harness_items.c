@@ -252,7 +252,7 @@ int test_equipment(void) {
     CHECK(c->belt[0].template_idx == -1 && c->backpack_count == 2, "unbelt did nothing");
 
     run(c, "status");
-    CHECK(said("======== knight ========") && said("--- ATTRIBUTES ---") && said("Armor:"),
+    CHECK(said("======== knight ========") && said("--- ATTRIBUTES ---") && said("  Armor:"),
           "no character sheet");
 
     run(c, "remove body");
@@ -359,7 +359,12 @@ int test_merchant_services(void) {
     CHECK(c->backpack[1].is_identified && !c->backpack[0].is_identified && c->gold == 900,
           "identify by name took the wrong item");
     run(c, "identify zzz");
-    CHECK(said("no unidentified items") && c->gold == 900, "identified a name that is not there");
+    CHECK(said("No unidentified item of your backpack is called 'zzz'") && c->gold == 900,
+          "identified a name that is not there: %s", hx_out);
+    run(c, "identify 2");
+    CHECK(said("is already identified") && c->gold == 900, "identify 2: %s", hx_out);
+    run(c, "identify 9");
+    CHECK(said("Invalid object number") && c->gold == 900, "identify 9: %s", hx_out);
     c->backpack[0].blessing = BLESS_CURSED;
     run(c, "identify 1");
     CHECK(c->backpack[0].is_identified && said("CURSED"), "the curse is not told");
