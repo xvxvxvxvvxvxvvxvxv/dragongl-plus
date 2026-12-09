@@ -701,6 +701,14 @@ int test_numeric_arguments(void) {
     c->is_dm = true;
     run(c, "dm_merchant 2147483647");
     CHECK(said("floors 1 to"), "dm_merchant: no refusal of floor 2147483647");
+    /* Past the last merchant floor (95) there is no floor above to suggest. */
+    run(c, "dm_merchant 100");
+    CHECK(said("last merchant floor is Floor 95") && !said("Floor 105"),
+          "dm_merchant 100: suggested a floor past the dungeon");
+    run(c, "dm_merchant 97");
+    CHECK(said("last merchant floor is Floor 95"), "dm_merchant 97: no hint of floor 95");
+    run(c, "dm_merchant 12");
+    CHECK(said("Floor 5 or Floor 15"), "dm_merchant 12: adjacent merchant floors lost");
     run(c, "dm_boss -10");
     CHECK(said("floors 1 to"), "dm_boss: no refusal of floor -10");
     run(c, "dm_spawn_boss 100000");

@@ -638,8 +638,15 @@ static bool cmd_dm_merchant(Client *c, const char *cmd, Game *game) {
                 c->sock,
                 "[DM] Floor %d does not have a wandering merchant (they appear every 5 non-boss floors).",
                 target_floor);
-            send_text_to_client(c->sock, "[DM] Adjacent merchant floors: Floor %d or Floor %d",
-                                nearest_below, nearest_above);
+            if (nearest_above >= MAX_FLOORS) {
+                /*Past the last merchant floor: there is no floor above.*/
+                send_text_to_client(c->sock, "[DM] The last merchant floor is Floor %d.",
+                                    nearest_below);
+            } else {
+                send_text_to_client(c->sock,
+                                    "[DM] Adjacent merchant floors: Floor %d or Floor %d",
+                                    nearest_below, nearest_above);
+            }
         }
         return true;
     }
