@@ -1,3 +1,11 @@
+* Wed Dec 09 2026 DragonGL+ - 2026.12.09.01
+- DM: 'dm_merchant' on floors 96 to 100 suggested "Floor 95 or Floor
+  105" as the adjacent merchant floors; floor 105 does not exist. It now
+  says "The last merchant floor is Floor 95.".
+- BESTIARY: "known as the The Elven Guardian" and "known as the The
+  Ambitious Warrior" in two descriptions. Names are unchanged, so saved
+  worlds still load.
+
 * Tue Dec 08 2026 DragonGL+ - 2026.12.08.01
 - SHOPS: 'identify <name>' with a name that matches nothing, and
   'identify <n>' on an item already identified or past the backpack,
