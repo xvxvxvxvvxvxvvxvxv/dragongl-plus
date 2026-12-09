@@ -1,3 +1,13 @@
+* Tue Dec 08 2026 DragonGL+ - 2026.12.08.01
+- SHOPS: 'identify <name>' with a name that matches nothing, and
+  'identify <n>' on an item already identified or past the backpack,
+  answered "You have no unidentified items." even with unidentified
+  items in the backpack. They now say which: "No unidentified item of
+  your backpack is called '...'", "... is already identified.",
+  "Invalid object number.". Nothing is charged, as before.
+- INTERFACE: in 'status' the "Armor:" line is indented like "Weapon:"
+  under "--- EQUIPMENT ---".
+
 * Thu Dec 03 2026 DragonGL+ - 2026.12.03.01
 - PARTY: 'invite <your own name>' sent you an invitation to your own
   party, and 'join' then made you join yourself. It now answers "You
