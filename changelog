@@ -1,3 +1,11 @@
+* Thu Dec 10 2026 DragonGL+ - 2026.12.10.01
+- WORLD: obsidian was taken for a magic crystal. 'tunnel' mined it as one
+  (100 to 300 gold times the floor, +30 XP, and the obsidian grew back),
+  'examine' rated it "PRECIOUS: Raw magic crystal!" and 'look' listed it
+  as "Crystal". Obsidian is unbreakable (LORE.md, 4.13): 'tunnel' now
+  says there is nothing to dig there. 'look' also showed a gold vein as
+  "Crystal"; it now says "Gold-Vein".
+
 * Wed Dec 09 2026 DragonGL+ - 2026.12.09.01
 - DM: 'dm_merchant' on floors 96 to 100 suggested "Floor 95 or Floor
   105" as the adjacent merchant floors; floor 105 does not exist. It now
