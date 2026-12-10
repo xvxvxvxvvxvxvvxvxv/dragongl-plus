@@ -277,6 +277,11 @@ int test_look_and_examine(void) {
     g_game.world->floors[FLOOR].map.data[0][CY + 1][CX - 1] = VOXEL_TRAP;
     run(c, "look");
     CHECK(said("| SW     | Trap (1p), Crystal x3 (3p)"), "the crystals are not grouped");
+    /* A gold vein and obsidian are not crystals. */
+    g_game.world->floors[FLOOR].map.data[0][CY + 2][CX + 2] = VOXEL_GOLD_VEIN;
+    g_game.world->floors[FLOOR].map.data[0][CY + 3][CX + 2] = VOXEL_OBSIDIAN;
+    run(c, "look");
+    CHECK(said("| SE     | Gold-Vein (3p) "), "a gold vein or obsidian shown as a crystal");
 
     c->effects[c->effect_count++] =
         (ActiveEffect){"Blinded", EVENT_ON_TURN_START, MOD_ADDITIVE, 0, 2, false};
@@ -291,6 +296,10 @@ int test_look_and_examine(void) {
     CHECK(said("| TILE   | GROUND / WALL"), "no table header");
     CHECK(said("(HP:7/30)"), "the neighbour is not listed");
     CHECK(said("VERY RICH"), "the gold vein is not rated");
+    g_game.world->floors[FLOOR].map.data[0][CY - 1][CX] = VOXEL_OBSIDIAN;
+    run(c, "examine");
+    CHECK(!said("Raw magic crystal"), "obsidian rated as a crystal");
+    g_game.world->floors[FLOOR].map.data[0][CY - 1][CX] = VOXEL_GOLD_VEIN;
     CHECK(said("No pickaxes or shovels"), "a tool that is not there");
     /* A war pick is a weapon, not a pickaxe. */
     give(c, item_named("War pick"), 1);
@@ -406,6 +415,14 @@ int test_mining(void) {
     CHECK(fl->map.data[0][CY][CX] == VOXEL_COBBLE, "the ground was not dug");
     run(c, "tunnel s");
     CHECK(said("nothing to dig"), "dug the floor sideways");
+    /* Obsidian (21) lies between the crystal values but is no crystal. */
+    fl->map.data[0][CY][CX - 1] = VOXEL_OBSIDIAN;
+    gold = c->gold;
+    respawns = fl->crystal_respawn_count;
+    run(c, "tunnel w");
+    CHECK(fl->map.data[0][CY][CX - 1] == VOXEL_OBSIDIAN && c->gold == gold &&
+              fl->crystal_respawn_count == respawns && said("nothing to dig"),
+          "obsidian mined as a crystal");
 
     place(c, 0, CX, CY);
     g_game.world->floors[0].map.data[0][CY][CX + 1] = VOXEL_CRYSTAL_BLUE;
