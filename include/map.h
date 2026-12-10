@@ -102,6 +102,13 @@ static inline bool voxel_is_ground(VoxelType v) {
     }
 }
 
+/*The eight magic crystals. Their values are not contiguous: the gold vein
+ * (20) and obsidian (21) sit between purple (19) and red (22).*/
+static inline bool voxel_is_crystal(VoxelType v) {
+    return v == VOXEL_CRYSTAL_BLUE || v == VOXEL_CRYSTAL_PURPLE ||
+           (v >= VOXEL_CRYSTAL_RED && v <= VOXEL_CRYSTAL_WHITE);
+}
+
 typedef VoxelType TileType;
 #define TILE_EMPTY VOXEL_FLOOR
 #define TILE_WALL  VOXEL_WALL

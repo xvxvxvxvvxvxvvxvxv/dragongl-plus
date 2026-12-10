@@ -183,7 +183,7 @@ bool cmd_tunnel(Client *c, const char *cmd, Game *game) {
     VoxelType vt = f->map.data[0][ty][tx];
     if (vt == VOXEL_GOLD_VEIN) {
         mine_gold_vein(game, c, f, tx, ty);
-    } else if (vt >= VOXEL_CRYSTAL_BLUE && vt <= VOXEL_CRYSTAL_WHITE) {
+    } else if (voxel_is_crystal(vt)) {
         mine_crystal(game, c, f, tx, ty, vt);
     } else if (vt == VOXEL_MUSHROOM_GLOW) {
         c->hp = (c->hp + 15 > c->max_hp) ? c->max_hp : c->hp + 15;

@@ -107,7 +107,7 @@ static void evaluate_digging_potential(int nx, int ny, int f, VoxelType vt, char
                                        size_t buf_size) {
     if (vt == VOXEL_GOLD_VEIN) {
         snprintf(buf, buf_size, "VERY RICH: Pure Gold Vein! Highly recommended dig!");
-    } else if (vt >= VOXEL_CRYSTAL_BLUE && vt <= VOXEL_CRYSTAL_WHITE) {
+    } else if (voxel_is_crystal(vt)) {
         snprintf(buf, buf_size, "PRECIOUS: Raw magic crystal! Extraction recommended!");
     } else if (vt == VOXEL_WALL || vt == VOXEL_ROCK) {
         unsigned int hash = (unsigned int)(nx * 73 + ny * 37 + f * 19 + 17);
@@ -288,7 +288,10 @@ static const char *look_voxel_label(VoxelType vt, int floor_id) {
     if (floor_id == 0 && (vt == VOXEL_WATER || vt == VOXEL_ICE)) {
         return "Sacred-Fountain";
     }
-    if (vt >= VOXEL_CRYSTAL_BLUE && vt <= VOXEL_CRYSTAL_WHITE) {
+    if (vt == VOXEL_GOLD_VEIN) {
+        return "Gold-Vein";
+    }
+    if (voxel_is_crystal(vt)) {
         return "Crystal";
     }
     return vt == VOXEL_TRAP ? "Trap" : NULL;
