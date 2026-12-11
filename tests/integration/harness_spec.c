@@ -541,6 +541,17 @@ int test_spec_trade(void) {
     run(a, "offer lots");
     CHECK(said("Usage: offer"), "offer without a number is silent");
     run(a, "offer 10");
+    /*A third player's request to bruno, then cancelled, leaves the trade
+     * of anna and bruno alone.*/
+    Client *d = hero(2, "carla", FLOOR, CX + 2, CY + 1);
+    CHECK(d != NULL, "no third player");
+    run(d, "trade bruno");
+    CHECK(strcmp(d->trading_with, "bruno") == 0, "no trade request from carla");
+    hush(b);
+    run(d, "cancel");
+    heard(b);
+    CHECK(strcmp(b->trading_with, "anna") == 0 && !said("carla cancelled"),
+          "carla's cancel ended the trade of bruno with anna");
     run(a, "cancel");
     CHECK(a->trading_with[0] == '\0' && b->trading_with[0] == '\0' && said("Trade cancelled"),
           "cancel left a trade open");
