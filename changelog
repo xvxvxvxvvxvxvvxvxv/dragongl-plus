@@ -1,3 +1,12 @@
+* Fri Dec 11 2026 DragonGL+ - 2026.12.11.01
+- TRADE: 'cancel' (or leaving the game) after a trade request that was
+  never answered ended the trade the other player had with someone
+  else, and told him "<name> cancelled the trade.". It now ends the
+  other side only when that side is in the trade with you.
+- DOCS: "engery", "whithin" and "wiht" in the spell descriptions of
+  LORE.md (Finger of Death, Gate, Searing Smite), already fixed in
+  spells.json.
+
 * Thu Dec 10 2026 DragonGL+ - 2026.12.10.01
 - WORLD: obsidian was taken for a magic crystal. 'tunnel' mined it as one
   (100 to 300 gold times the floor, +30 XP, and the obsidian grew back),
