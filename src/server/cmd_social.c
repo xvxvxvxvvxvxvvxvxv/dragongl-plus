@@ -635,11 +635,15 @@ bool cmd_cancel(Client *c, const char *cmd, Game *game) {
         send_text_to_client(c->sock, "[TRADE] You are not in any trade.");
         return true;
     }
+    /*The other side only if it is in this trade: a request it never
+     * answered must not end a trade it has with someone else.*/
     for (int i = 0; i < MAX_CLIENTS; i++) {
         if (game->clients[i].active && strcmp(game->clients[i].username, c->trading_with) == 0) {
-            send_text_to_client(game->clients[i].sock, "[TRADE] %s cancelled the trade.",
-                                c->username);
-            game->clients[i].trading_with[0] = '\0';
+            if (strcmp(game->clients[i].trading_with, c->username) == 0) {
+                send_text_to_client(game->clients[i].sock, "[TRADE] %s cancelled the trade.",
+                                    c->username);
+                game->clients[i].trading_with[0] = '\0';
+            }
             break;
         }
     }
