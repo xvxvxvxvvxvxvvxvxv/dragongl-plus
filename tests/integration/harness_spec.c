@@ -541,6 +541,16 @@ int test_spec_trade(void) {
     run(a, "offer lots");
     CHECK(said("Usage: offer"), "offer without a number is silent");
     run(a, "offer 10");
+    /*bruno accepts; anna's 'trade bruno' again starts the trade anew: his
+     * acceptance of the old offer does not carry over to the new one.*/
+    run(b, "offer 5");
+    run(b, "accept");
+    CHECK(b->trade_accepted, "bruno could not accept");
+    run(a, "trade bruno");
+    CHECK(!b->trade_accepted && b->trade_offer_gold == 0 && a->trade_offer_gold == 0 &&
+              strcmp(a->trading_with, "bruno") == 0 && strcmp(b->trading_with, "anna") == 0,
+          "a restarted trade kept bruno's acceptance");
+    run(a, "offer 10");
     /*A third player's request to bruno, then cancelled, leaves the trade
      * of anna and bruno alone.*/
     Client *d = hero(2, "carla", FLOOR, CX + 2, CY + 1);

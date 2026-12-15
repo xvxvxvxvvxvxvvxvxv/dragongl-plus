@@ -296,6 +296,7 @@ int test_look_and_examine(void) {
     CHECK(said("| TILE   | GROUND / WALL"), "no table header");
     CHECK(said("(HP:7/30)"), "the neighbour is not listed");
     CHECK(said("VERY RICH"), "the gold vein is not rated");
+    CHECK(said("| Gold Vein ") && !said("Unknown Terrain"), "the gold vein has no terrain name");
     g_game.world->floors[FLOOR].map.data[0][CY - 1][CX] = VOXEL_OBSIDIAN;
     run(c, "examine");
     CHECK(!said("Raw magic crystal"), "obsidian rated as a crystal");
@@ -534,7 +535,20 @@ int test_ground_journal(void) {
     NPC *walked = npc_spawn_gold(&g_game, FLOOR, CX, CY + 1, 30);
     CHECK(pile != NULL && walked != NULL, "no gold pile");
     int id = pile->entity_id, walked_id = walked->entity_id;
+    /* An item 'get' could not take (a full backpack) stays on the ground
+     * after a crash too: it is not in the journal. */
+    ItemInstance dagger = {0};
+    dagger.template_idx = item_named("Dagger");
+    dagger.stack_count = 1;
+    NPC *left = npc_spawn_item(&g_game, FLOOR, CX - 1, CY, &dagger);
+    CHECK(left != NULL, "no item on the ground");
+    int left_id = left->entity_id;
     CHECK(save_world_state(&g_game), "the world was not saved");
+    int carried = c->backpack_count;
+    c->backpack_count = MAX_BACKPACK;
+    run(c, "get w");
+    c->backpack_count = carried;
+    CHECK(said("Backpack full") && left->active, "the item left on the ground was taken");
     uint64_t gold = c->gold;
     run(c, "get e");
     CHECK(c->gold == gold + 120 && !pile->active, "the pile was not picked up");
@@ -551,6 +565,11 @@ int test_ground_journal(void) {
                                                             g_game.npcs[i].entity_id == walked_id));
     }
     CHECK(!on_ground, "the gold picked up is on the ground again");
+    bool still_there = false;
+    for (int i = 0; i < MAX_NPCS; i++) {
+        still_there = still_there || (g_game.npcs[i].active && g_game.npcs[i].entity_id == left_id);
+    }
+    CHECK(still_there, "the item a full backpack could not take is gone after a crash");
 
     /* A second crash before an autosave: still not there. */
     CHECK(load_or_generate_world(&g_game), "the world did not load twice");

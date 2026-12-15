@@ -344,6 +344,20 @@ int test_spell_special_and_terrain(void) {
     CHECK(n->hp < n->max_hp, "Ice Storm dealt no damage");
     CHECK(g_game.world->floors[FLOOR].map.data[0][CY][CX + 11] == VOXEL_ICE,
           "no ice by the target");
+    /* The caster's own cell keeps what it was: a door far from the area
+     * stays a door; stone floor inside the area stays floor. */
+    g_game.world->floors[FLOOR].map.data[0][CY][CX] = VOXEL_DOOR;
+    cast(c, "Ice Storm");
+    CHECK(g_game.world->floors[FLOOR].map.data[0][CY][CX] == VOXEL_DOOR,
+          "the door under the caster became floor");
+    g_game.world->floors[FLOOR].map.data[0][CY][CX] = VOXEL_FLOOR;
+    g_game.world->floors[FLOOR].entity_grid[n->y][n->x] = 0;
+    n->x = CX + 1;
+    g_game.world->floors[FLOOR].entity_grid[n->y][n->x] = n->entity_id;
+    cast(c, "Ice Storm");
+    CHECK(g_game.world->floors[FLOOR].map.data[0][CY][CX] == VOXEL_FLOOR &&
+              g_game.world->floors[FLOOR].map.data[0][CY][CX + 2] == VOXEL_ICE,
+          "the caster's cell was iced (or no ice around)");
     rules_force_d20(0);
     return 0;
 }

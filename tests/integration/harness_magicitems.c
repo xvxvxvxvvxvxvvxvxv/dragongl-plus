@@ -441,6 +441,13 @@ int test_magic_items_world(void) {
     int hp = c->hp;
     player_items_round(&g_game, c);
     CHECK(c->hp == hp, "regenerated out of time");
+    /* One HP short of the top: the message gives the 1 HP gained. */
+    c->hp = c->max_hp - 1;
+    g_game.total_turns = 100;
+    hush(c);
+    player_items_round(&g_game, c);
+    heard(c);
+    CHECK(c->hp == c->max_hp && said("+1 HP"), "regeneration said more HP than it gave");
 
     give(c, item_named("Ioun Stone of Sustenance"), 1);
     c->hunger_level = 7;
@@ -476,6 +483,14 @@ int test_magic_items_world(void) {
     int displaced = hits_taken(m, c, 400);
     CHECK(plain > 40 && displaced + 20 < plain, "displacement: %d hits, %d without", displaced,
           plain);
+    /* A paralysed wearer is attacked: no "cannot act", he tried nothing. */
+    c->effects[c->effect_count++] =
+        (ActiveEffect){"Paralyzed", EVENT_ON_TURN_START, MOD_ADDITIVE, 0, 50, false};
+    hush(c);
+    perform_attack_npc(m, c, &g_game);
+    heard(c);
+    c->hp = 60;
+    CHECK(!said("cannot act"), "an attack on a paralysed wearer said he cannot act");
 
     hero(0, "keeper", FLOOR, CX, CY);
     put_on(c, "Ring of Feather Falling");
