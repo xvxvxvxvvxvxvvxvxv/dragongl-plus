@@ -87,6 +87,8 @@ static const char *get_voxel_name_it(VoxelType vt) {
         return "Ash";
     case VOXEL_OBSIDIAN:
         return "Obsidian";
+    case VOXEL_GOLD_VEIN:
+        return "Gold Vein";
     case VOXEL_MUSHROOM_GLOW:
         return "Bioluminescent Mushrooms";
     case VOXEL_CRYSTAL_BLUE:
