@@ -62,6 +62,11 @@ static bool direction_step(const char *word, int *dx, int *dy) {
 /*Takes one thing from the ground: gold into the purse, an item into the
  * backpack, or the loot of a closed chest onto the ground.*/
 static void collect(Game *game, Client *c, NPC *n) {
+    if (n->archetype != ARCH_GOLD && npc_loot(&game->pools, n) &&
+        npc_loot(&game->pools, n)[0].stack_count > 0 && c->backpack_count >= MAX_BACKPACK) {
+        send_text_to_client(c->sock, "[SYSTEM] Backpack full! Unable to collect.");
+        return; /*the item stays on the ground, and out of the journal*/
+    }
     ground_journal_taken(game, n); /*before the save of the character*/
     if (n->archetype == ARCH_GOLD) {
         c->gold += (uint64_t)(n->gold_drop > 0 ? n->gold_drop : 0);
@@ -70,10 +75,6 @@ static void collect(Game *game, Client *c, NPC *n) {
         npc_set_active(game, n, false);
     } else if (npc_loot(&game->pools, n) && npc_loot(&game->pools, n)[0].stack_count > 0) {
         const ItemInstance *item = &npc_loot(&game->pools, n)[0];
-        if (c->backpack_count >= MAX_BACKPACK) {
-            send_text_to_client(c->sock, "[SYSTEM] Backpack full! Unable to collect.");
-            return;
-        }
         c->backpack[c->backpack_count++] = *item;
         send_text_to_client(c->sock, "[SYSTEM] You have collected: %s",
                             item_database[item->template_idx].name);
