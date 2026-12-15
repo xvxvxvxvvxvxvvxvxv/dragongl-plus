@@ -501,6 +501,12 @@ bool cmd_trade(Client *c, const char *cmd, Game *game) {
             c->trade_accepted = false;
 
             if (strcmp(t->trading_with, c->username) == 0) {
+                /*Both are told the trade starts anew: the other side's
+                 * offer and acceptance go too, or an 'accept' given to the
+                 * old offers would close the trade on the new ones.*/
+                t->trade_offer_item_idx = -1;
+                t->trade_offer_gold = 0;
+                t->trade_accepted = false;
                 send_text_to_client(
                     c->sock,
                     "[TRADE] Trade started with %s. Use 'offer <gold> [object_id]' and 'accept'.",
