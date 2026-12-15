@@ -95,15 +95,25 @@ static void award_kill_xp(Game *game, Client *c, const NPC *t, int xp_gained, in
     }
 }
 
-bool client_can_act(Client *c) {
-    static const ConditionType k_blocking[] = {COND_PARALYZED, COND_STUNNED, COND_UNCONSCIOUS,
-                                               COND_PETRIFIED, COND_FROZEN,  COND_INCAPACITATED};
+static const ConditionType k_blocking[] = {COND_PARALYZED, COND_STUNNED, COND_UNCONSCIOUS,
+                                           COND_PETRIFIED, COND_FROZEN,  COND_INCAPACITATED};
+
+/*The first condition that keeps the player from acting, or -1; says nothing.*/
+static int blocking_condition(Client *c) {
     for (size_t i = 0; i < sizeof(k_blocking) / sizeof(k_blocking[0]); i++) {
         if (rules_has_condition_t(c->effects, c->effect_count, k_blocking[i])) {
-            send_text_to_client(c->sock, "[SYSTEM] You are %s and cannot act!",
-                                condition_to_name(k_blocking[i]));
-            return false;
+            return (int)i;
         }
+    }
+    return -1;
+}
+
+bool client_can_act(Client *c) {
+    int i = blocking_condition(c);
+    if (i >= 0) {
+        send_text_to_client(c->sock, "[SYSTEM] You are %s and cannot act!",
+                            condition_to_name(k_blocking[i]));
+        return false;
     }
     return true;
 }
@@ -624,7 +634,7 @@ void perform_attack_npc(NPC *n, Client *c, Game *game) {
      * unless he cannot move; adamantine armour turns a critical into a hit.*/
     WornTotals worn;
     player_worn(c, &worn);
-    if (worn.displacement && client_can_act(c)) {
+    if (worn.displacement && blocking_condition(c) < 0) { /*no "cannot act" for a defender*/
         sit.dis = true;
     }
 
