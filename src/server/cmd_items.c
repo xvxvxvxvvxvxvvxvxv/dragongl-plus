@@ -510,8 +510,9 @@ static bool use_fuel(Client *c, const ItemTemplate *fuel) {
 
 /*Food: a ration heals a little and ends hunger.*/
 static void use_healing(Game *game, Client *c, const ItemTemplate *tmpl) {
-    int healed = tmpl->heal_amount;
-    c->hp = c->hp + healed > c->max_hp ? c->max_hp : c->hp + healed;
+    int before = c->hp;
+    c->hp = c->hp + tmpl->heal_amount > c->max_hp ? c->max_hp : c->hp + tmpl->heal_amount;
+    int healed = c->hp - before; /*what the HP gained, not the full amount*/
     if (item_is_food(tmpl)) {
         c->hunger_level = 0;
         send_text_to_client(c->sock, "[ITEM] You ate %s. Hunger fully satisfied! (+%d HP).",
