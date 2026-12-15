@@ -1,3 +1,24 @@
+* Tue Dec 15 2026 DragonGL+ - 2026.12.15.01
+- TRADE: 'trade <name>' sent again during a trade told both players the
+  trade started anew but kept the other player's offer and 'accept': one
+  'accept' then closed the trade on the new, empty offer (an item for
+  nothing). Both offers and both acceptances now start again.
+- ITEMS: 'get' on an item with a full backpack wrote it in ground.journal
+  although it stayed on the ground: after a crash it was gone. It is
+  journalled only when it is taken.
+- MAGIC: a wall, ice or mud spell turned the cell under the caster into
+  stone floor whatever it was (a door, the stairs, water), even far from
+  the area. The cell now keeps what it was, and the count of cells
+  changed leaves it out.
+- ITEMS: potions, food and rings of regeneration reported the HP rolled,
+  not the HP gained ("recover 7 HP (HP: 20/20)" at 18/20).
+- COMBAT: an attack on a paralysed (stunned, frozen...) wearer of a cloak
+  of displacement told him "You are Paralyzed and cannot act!" though he
+  had tried nothing.
+- WORLD: 'examine' and 'look' named a gold vein "Unknown Terrain".
+- INTERFACE: Up in the command line went past the 32 lines kept and
+  showed newer commands again; it now stops at the oldest one.
+
 * Fri Dec 11 2026 DragonGL+ - 2026.12.11.01
 - TRADE: 'cancel' (or leaving the game) after a trade request that was
   never answered ended the trade the other player had with someone
