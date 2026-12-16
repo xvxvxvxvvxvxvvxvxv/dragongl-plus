@@ -1,3 +1,20 @@
+* Wed Dec 16 2026 DragonGL+ - 2026.12.16.01
+- COMBAT: a shield worn before the weapon takes the right hand, and the
+  attack used the shield (bare-hand damage) instead of the weapon in the
+  left hand. The weapon in either hand is used now, and 'stats' names it.
+- TRAPS: noticing a spring-spear trap in passing turned its wall into a
+  trap tile that could be walked through. It stays a wall, as for dart
+  traps, and the message names the spear trap.
+- MAGIC: 'pray' reported a quarter of the maximum HP even when less was
+  restored ("Restores 25 HP (HP: 100/100)" at 95/100).
+- WORLD: glowing mushrooms always reported "+15 HP"; they now report the
+  HP gained.
+- TOMBSTONES: 'list' next to one's own tombstone said "Type 'pickup'",
+  which works only standing on it; the hint now says to step onto it.
+- DM: 'dm_shop' said "Added item" to a shop already full (50 items);
+  'dm_gold' answered "500's updated gold". Both messages are fixed.
+- TEXT: "Throw yourself to the ground!" now reads "You throw yourself...".
+
 * Tue Dec 15 2026 DragonGL+ - 2026.12.15.01
 - TRADE: 'trade <name>' sent again during a trade told both players the
   trade started anew but kept the other player's offer and 'accept': one
