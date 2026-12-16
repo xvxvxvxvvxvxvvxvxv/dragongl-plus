@@ -380,7 +380,9 @@ void tombstone_list(Game *game, Client *c) {
 
         send_text_to_client(c->sock, "------------------------------------------------");
         if (strcmp(c->username, t->owner) == 0) {
-            send_text_to_client(c->sock, "Type 'pickup' to recover your items.");
+            send_text_to_client(c->sock, dist == 0 ? "Type 'pickup' to recover your items."
+                                                   : "Step onto it and type 'pickup' to recover "
+                                                     "your items.");
         } else {
             send_text_to_client(c->sock, "[WARNING] Only %s can recover these items.", t->owner);
         }
