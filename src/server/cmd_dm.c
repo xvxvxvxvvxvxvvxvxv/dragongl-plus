@@ -295,7 +295,7 @@ static bool cmd_dm_gold(Client *c, const char *cmd, Game *game) {
     } else {
         c->gold += (uint64_t)amount;
     }
-    send_text_to_client(c->sock, "[DM] %lld's updated gold. Total: %llu", amount,
+    send_text_to_client(c->sock, "[DM] Gold changed by %+lld. Total: %llu", amount,
                         (unsigned long long)c->gold);
     return true;
 }
@@ -818,7 +818,13 @@ static bool cmd_dm_shop(Client *c, const char *cmd, Game *game) {
         for (int i; (i = floor_iter_next(&walk)) >= 0;) {
             if (game->npcs[i].archetype == ARCH_MERCHANT) {
                 if (abs(game->npcs[i].x - c->x) + abs(game->npcs[i].y - c->y) <= 5) {
-                    add_item_to_shop(npc_shop_any(&game->pools, &game->npcs[i]), iid, qty);
+                    MerchantData *shop = npc_shop_any(&game->pools, &game->npcs[i]);
+                    if (shop->item_count >= MAX_SHOP_ITEMS) {
+                        send_text_to_client(c->sock, "[DM] %s is full (%d items): nothing added.",
+                                            shop->shop_name, MAX_SHOP_ITEMS);
+                        return true;
+                    }
+                    add_item_to_shop(shop, iid, qty);
                     send_text_to_client(c->sock, "[DM] Added item %d (qty %d) to %s", iid, qty,
                                         npc_shop_any(&game->pools, &game->npcs[i])->shop_name);
                     return true;
