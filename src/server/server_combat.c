@@ -265,9 +265,17 @@ static bool spend_ammo(Client *c, const ItemTemplate *w) {
     return false;
 }
 
-/*The item the player strikes or shoots with: the right hand, else the
- * left one (never NULL; its template_idx is -1 bare-handed).*/
+/*The item the player strikes or shoots with: the weapon in either hand
+ * (a shield worn first takes the right hand), else the right hand, else
+ * the left one (never NULL; its template_idx is -1 bare-handed).*/
 static ItemInstance *wielded(Client *c) {
+    ItemInstance *hands[] = {&c->slot_hand_r, &c->slot_hand_l};
+    for (int i = 0; i < 2; i++) {
+        if (hands[i]->template_idx != -1 &&
+            item_database[hands[i]->template_idx].category == ITEM_WEAPON) {
+            return hands[i];
+        }
+    }
     return (c->slot_hand_r.template_idx != -1) ? &c->slot_hand_r : &c->slot_hand_l;
 }
 
