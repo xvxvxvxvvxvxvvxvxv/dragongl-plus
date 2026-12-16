@@ -201,6 +201,20 @@ int test_search_and_disarm(void) {
     CHECK(easy->detected && said("something suspicious"), "passive perception missed it");
     CHECK(g_game.world->floors[FLOOR].map.data[0][CY][CX + 2] == VOXEL_TRAP, "not on the map");
 
+    /* A spear trap noticed in passing stays a wall, as a dart trap does. */
+    hx_reset_world();
+    c = hero(0, "rogue", FLOOR, CX, CY);
+    c->wis = 18;
+    Trap *spear = trap_at(FLOOR, TRAP_SPRING_SPEAR, CX, CY - 3);
+    spear->wall_dir = 2; /* fires south onto (CX, CY - 2) */
+    spear->detection_dc = 12;
+    g_game.world->floors[FLOOR].map.data[0][CY - 3][CX] = VOXEL_WALL;
+    check_traps(c, &g_game);
+    heard(c);
+    CHECK(spear->detected && said("spear trap"), "passive perception missed the spear trap");
+    CHECK(g_game.world->floors[FLOOR].map.data[0][CY - 3][CX] == VOXEL_WALL,
+          "the spear trap's wall became a trap tile");
+
     hx_reset_world();
     c = hero(0, "rogue", FLOOR, CX, CY);
     Trap *t = trap_at(FLOOR, TRAP_PIT, CX + 1, CY);
@@ -355,6 +369,11 @@ int test_town_services(void) {
     c->xp = 150;
     run(c, "pray");
     CHECK(c->hp == 35 && c->xp == 50, "prayer: HP %d, XP %d", c->hp, c->xp);
+    /* One HP short of the top: the message gives the 1 HP gained. */
+    c->hp = c->max_hp - 1;
+    c->xp = 150;
+    run(c, "pray");
+    CHECK(c->hp == c->max_hp && said("Restores 1 HP"), "the prayer said more HP than it gave");
     return 0;
 }
 
@@ -395,6 +414,11 @@ int test_mining(void) {
     c->hp = 40;
     run(c, "tunnel north");
     CHECK(c->hp == 55 && fl->map.data[0][CY - 1][CX] == VOXEL_FLOOR, "mushrooms: HP %d", c->hp);
+    /* One HP short of the top: the message gives the 1 HP gained. */
+    fl->map.data[0][CY - 1][CX] = VOXEL_MUSHROOM_GLOW;
+    c->hp = c->max_hp - 1;
+    run(c, "tunnel north");
+    CHECK(c->hp == c->max_hp && said("(+1 HP)"), "mushrooms said more HP than they gave");
     c->backpack_count = 0;
 
     int pick = item_named("Miner's");

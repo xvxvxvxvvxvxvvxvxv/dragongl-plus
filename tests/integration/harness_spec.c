@@ -648,6 +648,19 @@ int test_spec_dm_commands(void) {
     move_npc(m, CX + 6, CY);
     run(c, "dm_shop 7 2");
     CHECK(said("No merchant within 5 steps"), "dm_shop reached 6 steps away");
+    /* A full shop takes nothing, and the DM is told so. */
+    move_npc(m, CX + 5, CY);
+    MerchantData *full = npc_shop_any(&g_game.pools, m);
+    while (full->item_count < MAX_SHOP_ITEMS) {
+        add_item_to_shop(full, 7, 1);
+    }
+    run(c, "dm_shop 8 2");
+    CHECK(said("is full") && !said("Added item") && full->item_count == MAX_SHOP_ITEMS,
+          "dm_shop claimed to add to a full shop");
+
+    uint64_t before = c->gold;
+    run(c, "dm_gold 500");
+    CHECK(c->gold == before + 500 && said("Gold changed by +500"), "dm_gold confirmation");
     return 0;
 }
 
