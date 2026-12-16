@@ -35,8 +35,10 @@
 static void trap_detect(Client *c, Trap *t, Floor *f) {
     int passive_perc = 10 + rules_get_modifier(c->wis);
 
-    // DART_WALL detection: player senses the tiny hole in the wall
-    if (t->type == TRAP_DART_WALL && !t->detected) {
+    // Wall trap detection (dart or spear): the player senses the hole in the
+    // wall. The wall tile itself stays a wall.
+    bool in_wall = t->type == TRAP_DART_WALL || t->type == TRAP_SPRING_SPEAR;
+    if (in_wall && !t->detected) {
         //Dart fires FROM wall tile (t->x, t->y) into adjacent floor tile
         int wall_dx[4] = {0, 1, 0, -1};
         int wall_dy[4] = {-1, 0, 1, 0};
@@ -46,8 +48,11 @@ static void trap_detect(Client *c, Trap *t, Floor *f) {
         if (abs(c->x - fire_x) <= 2 && abs(c->y - fire_y) <= 2) {
             if (passive_perc >= t->detection_dc) {
                 t->detected = true;
-                send_text_to_client(c->sock, "[SYSTEM] You notice a tiny hole in the wall... "
-                                             "It looks like the launch tube of a dart trap!");
+                send_text_to_client(c->sock, t->type == TRAP_DART_WALL
+                                                 ? "[SYSTEM] You notice a tiny hole in the wall... "
+                                                   "It looks like the launch tube of a dart trap!"
+                                                 : "[SYSTEM] You notice a narrow slot in the "
+                                                   "wall... A spear trap could spring from it!");
             }
         }
     } else if (!t->detected && (abs(c->x - t->x) <= 2 && abs(c->y - t->y) <= 2)) {
@@ -117,7 +122,7 @@ static void trap_spring_spear(Game *game, Client *c, Trap *t) {
         bool sv = player_save(c, ABILITY_DEX, t->save_dc, SAVE_PLAIN, NULL);
         if (sv) {
             send_text_to_client(c->sock,
-                                "[SYSTEM] Throw yourself to the ground! The spear grazes you!");
+                                "[SYSTEM] You throw yourself to the ground! The spear grazes you!");
         } else {
             int dmg =
                 player_damage(c, rules_roll_dice(t->damage_dice, t->damage_sides), DMG_PIERCING);
