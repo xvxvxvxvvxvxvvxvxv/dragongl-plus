@@ -262,15 +262,15 @@ bool cmd_pray(Client *c, const char *cmd, Game *game) {
     (void)game;
     if (c->xp >= 100) {
         c->xp -= 100;
-        int heal = c->max_hp / 4;
-        c->hp += heal;
+        int before = c->hp;
+        c->hp += c->max_hp / 4;
         if (c->hp > c->max_hp) {
             c->hp = c->max_hp;
         }
         send_detailed_state(game, c); //Sync HP and XP with the HUD client
         send_text_to_client(
             c->sock, "[SYSTEM] You pray hard, sacrificing 100 XP. Restores %d HP (HP: %d/%d).",
-            heal, c->hp, c->max_hp);
+            c->hp - before, c->hp, c->max_hp);
     } else {
         send_text_to_client(
             c->sock,
