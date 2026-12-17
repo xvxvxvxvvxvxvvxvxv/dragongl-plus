@@ -397,7 +397,8 @@ static void study_summary(Client *c, const StudyTally *t) {
  * class (study, pray, awaken, ...) inside the temple of his class on floor
  * 0, and learns the spells his level allows. The book is never consumed: a
  * spell is cast from its book, so it must be kept.*/
-static void learn_from_book(Client *c, int number, ItemTemplate *tmpl, const char *ritual_word) {
+static void learn_from_book(Client *c, const char *ref, ItemTemplate *tmpl,
+                            const char *ritual_word) {
     if (!ritual_word) {
         send_text_to_client(
             c->sock,
@@ -420,8 +421,8 @@ static void learn_from_book(Client *c, int number, ItemTemplate *tmpl, const cha
         return;
     }
     if (strcmp(ritual_word, temple->ritual) != 0) {
-        send_text_to_client(c->sock, "[RITUAL] A %s learns with '%s %d', not with '%s'.",
-                            CLASSES[c->class_id].name, temple->ritual, number, ritual_word);
+        send_text_to_client(c->sock, "[RITUAL] A %s learns with '%s %s', not with '%s'.",
+                            CLASSES[c->class_id].name, temple->ritual, ref, ritual_word);
         return;
     }
     bool in_temple = (c->floor_id == 0 && c->x >= temple->x0 && c->x <= temple->x1 &&
@@ -429,8 +430,8 @@ static void learn_from_book(Client *c, int number, ItemTemplate *tmpl, const cha
     if (!in_temple) {
         send_text_to_client(c->sock,
                             "[RITUAL] To activate '%s' you must go to floor 0, in %s, "
-                            "and use the command '%s %d' while you are physically inside.",
-                            tmpl->name, temple->name, temple->ritual, number);
+                            "and use the command '%s %s' while you are physically inside.",
+                            tmpl->name, temple->name, temple->ritual, ref);
         return;
     }
     send_text_to_client(c->sock, "[RITUAL] %s... '%s' (you are in %s, level %d):", temple->ritual,
@@ -684,7 +685,10 @@ bool cmd_use(Client *c, const char *cmd, Game *game) {
         return true;
     }
     if (tmpl->category == ITEM_BOOK) {
-        learn_from_book(c, in_belt ? 1 : idx + 1, tmpl, ritual);
+        /*A number names a backpack slot: a book on the belt goes by name.*/
+        char ref[16];
+        snprintf(ref, sizeof(ref), "%d", idx + 1);
+        learn_from_book(c, in_belt ? tmpl->name : ref, tmpl, ritual);
         return true;
     }
     if (tmpl->cast_spell_idx >= 0) {
