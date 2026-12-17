@@ -288,6 +288,9 @@ bool cmd_throw(Client *c, const char *cmd, Game *game) {
         send_text_to_client(c->sock, "[SYSTEM] Item '%s' not found in your inventory.", item_query);
         return true;
     }
+    if (!client_can_act(c)) { /*paralysed, stunned...: no throw, as no blow*/
+        return true;
+    }
     ItemInstance *carried = in_belt ? &c->belt[found_idx] : &c->backpack[found_idx];
     const ItemTemplate *t_item = &item_database[carried->template_idx];
     int range = t_item->category == ITEM_AMMO ? 8 : 5;
@@ -328,8 +331,12 @@ bool cmd_throw(Client *c, const char *cmd, Game *game) {
  * without a direction. A creature next to the player is shot point-blank,
  * with disadvantage; no ammunition is spent when nothing is in range.*/
 bool cmd_shoot(Client *c, const char *cmd, Game *game) {
+    /*The weapon in either hand: a shield worn first takes the right one.*/
     const ItemInstance *weapon =
-        (c->slot_hand_r.template_idx != -1) ? &c->slot_hand_r : &c->slot_hand_l;
+        (c->slot_hand_r.template_idx != -1 &&
+         item_database[c->slot_hand_r.template_idx].category == ITEM_WEAPON)
+            ? &c->slot_hand_r
+            : &c->slot_hand_l;
     const ItemTemplate *w =
         weapon->template_idx != -1 ? &item_database[weapon->template_idx] : NULL;
     if (!w || w->category != ITEM_WEAPON || w->ammo == AMMO_NONE) {
