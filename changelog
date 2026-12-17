@@ -1,3 +1,12 @@
+* Thu Dec 17 2026 DragonGL+ - 2026.12.17.01
+- COMBAT: 'shoot' looked only at the right hand: with a shield worn
+  before the bow, it said "You hold no ranged weapon". The ranged weapon
+  in either hand shoots now.
+- COMBAT: 'throw' worked while paralysed or stunned; it now says that
+  the character cannot act, like any other attack.
+- BOOKS: for a book on the belt, the ritual hints said "use 'study 1'",
+  which is backpack slot 1; they now name the book.
+
 * Wed Dec 16 2026 DragonGL+ - 2026.12.16.01
 - COMBAT: a shield worn before the weapon takes the right hand, and the
   attack used the shield (bare-hand damage) instead of the weapon in the
