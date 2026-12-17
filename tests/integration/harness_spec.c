@@ -275,6 +275,14 @@ int test_spec_throw(void) {
     CHECK(c->backpack[0].stack_count == 3 && said("towards the west"), "threw west");
     run(c, "throw 1 east");
     CHECK(c->backpack[0].stack_count == 2 && said("towards the east"), "threw by number");
+    /* A paralysed character throws nothing, as he strikes no blow. */
+    afflict(c, "Paralyzed");
+    int hp = m->hp;
+    run(c, "throw dart s");
+    CHECK(c->backpack[0].stack_count == 2 && m->hp == hp && said("cannot act") &&
+              !said("You throw"),
+          "a paralysed character threw a dart");
+    c->effect_count = 0;
     return 0;
 }
 
@@ -356,6 +364,14 @@ int test_spec_study_word(void) {
     CHECK(said("not with 'pray'"), "a wizard learned with the clerics' word");
     run(c, "study 1");
     CHECK(said("*** LEARNED ***"), "the wizards' word taught nothing");
+    /* A book on the belt has no backpack number: the hint names it. */
+    c->belt[0] = c->backpack[0];
+    c->backpack_count = 0;
+    char line[160], hint[200];
+    snprintf(line, sizeof(line), "drill %s", item_database[book].name);
+    snprintf(hint, sizeof(hint), "learns with 'study %s'", item_database[book].name);
+    run(c, line);
+    CHECK(said(hint) && !said("'study 1'"), "the hint for a belted book names backpack slot 1");
     return 0;
 }
 
