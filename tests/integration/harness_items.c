@@ -505,6 +505,6 @@ int test_social(void) {
     g_game.event.time_left = 600;
     run(a, "event");
     g_game.event.type = 0;
-    CHECK(said("Invasion of Plane 3") && said("Time left: 2 min"), "event: %s", hx_out);
+    CHECK(said("Invasion on floor 3") && said("Time left: 2 min"), "event: %s", hx_out);
     return 0;
 }

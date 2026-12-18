@@ -180,8 +180,9 @@ static void show_leaderboard(Game *game, Client *c) {
             conquest_date(entries[i].conquered_at, date, sizeof(date));
             snprintf(conquest, sizeof(conquest), " - CONQUEROR %s", date);
         }
-        send_text_to_client(c->sock, "%d. %s (Level %d) - %d XP - %d Bosses Defeated%s", i + 1,
-                            entries[i].username, entries[i].level, entries[i].xp, bosses, conquest);
+        send_text_to_client(c->sock, "%d. %s (Level %d) - %d XP - %d %s Defeated%s", i + 1,
+                            entries[i].username, entries[i].level, entries[i].xp, bosses,
+                            bosses == 1 ? "Boss" : "Bosses", conquest);
     }
     send_text_to_client(c->sock, "Conquerors of the dungeon: %d", conquerors);
     send_text_to_client(c->sock, "===================================================");
@@ -339,7 +340,7 @@ bool cmd_event(Client *c, const char *cmd, Game *game) {
     } else {
         int mins_left = (game->event.time_left * 200) / 60000;
         int secs_left = ((game->event.time_left * 200) % 60000) / 1000;
-        send_text_to_client(c->sock, "[GLOBAL EVENT] Invasion of Plane %d!", game->event.floor_id);
+        send_text_to_client(c->sock, "[GLOBAL EVENT] Invasion on floor %d!", game->event.floor_id);
         send_text_to_client(c->sock, "  Goal: kill %d Skeletons - Progress: %d/%d",
                             game->event.goal, game->event.progress, game->event.goal);
         send_text_to_client(c->sock, "  Time left: %d min %d sec", mins_left, secs_left);
