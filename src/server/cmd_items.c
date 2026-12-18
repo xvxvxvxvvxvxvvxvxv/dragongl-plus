@@ -488,21 +488,31 @@ static void item_use_vfx(Game *game, const Client *c, const char *name) {
 }
 
 /*Oil refills the first lantern (light radius > 6) in a hand or on the
- * belt; false after the message when there is none.*/
+ * belt that is not full; false after the message when there is none (the
+ * flask is kept).*/
 static bool use_fuel(Client *c, const ItemTemplate *fuel) {
     ItemInstance *ls[] = {&c->slot_hand_r, &c->slot_hand_l, &c->belt[0],
                           &c->belt[1],     &c->belt[2],     &c->belt[3]};
+    const ItemTemplate *full = NULL;
     for (int j = 0; j < 6; j++) {
         if (ls[j]->template_idx == -1) {
             continue;
         }
         const ItemTemplate *lit = &item_database[ls[j]->template_idx];
         if (lit->category == ITEM_LIGHT_SOURCE && lit->light_radius > 6) {
+            if (ls[j]->durability >= lit->max_durability) {
+                full = lit;
+                continue;
+            }
             ls[j]->durability = lit->max_durability;
             send_text_to_client(c->sock, "[SYSTEM] You have replenished your %s with %s.",
                                 lit->name, fuel->name);
             return true;
         }
+    }
+    if (full) {
+        send_text_to_client(c->sock, "[OBJECT] %s is already full of fuel.", full->name);
+        return false;
     }
     send_text_to_client(c->sock,
                         "[ERROR] You don't have a lantern to refill in hand or on the belt.");
