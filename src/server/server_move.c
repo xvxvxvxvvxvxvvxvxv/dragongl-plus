@@ -126,8 +126,9 @@ static bool pick_up_loot(Game *game, Client *c, NPC *n, Floor *fl, int nx, int n
             return true;
         }
         c->backpack[c->backpack_count++] = dropped[0];
-        send_text_to_client(c->sock, "[SYSTEM] You picked up: %s",
-                            item_database[dropped[0].template_idx].name);
+        char got_name[128];
+        get_full_item_name(&dropped[0], got_name, sizeof(got_name));
+        send_text_to_client(c->sock, "[SYSTEM] You picked up: %s", got_name);
         loot_taken(game, n, fl, nx, ny, 0);
         save_player_data(c);
         return false;
