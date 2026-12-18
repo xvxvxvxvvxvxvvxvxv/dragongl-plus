@@ -1,3 +1,18 @@
+* Fri Dec 18 2026 DragonGL+ - 2026.12.18.01
+- COMBAT: 'shoot' with a melee weapon in the right hand and a bow in the
+  left said "You hold no ranged weapon"; the ranged weapon in either hand
+  shoots now, and the shot uses it, not the sword.
+- ITEMS: 'use' on a flask of oil refilled the first lantern even when it
+  was full, wasting the flask; a full lantern is skipped (the next one
+  that needs oil gets it) and with none to fill the flask is kept.
+- ITEMS: sell, haggle, get, drop, belt, unbelt and the trade offer named
+  an unidentified item by its real name; they show "??? (unknown)" like
+  the inventory (and the full name, with bonuses, once identified).
+- MONSTERS: the Void Crawler told a character immune to charm or poison
+  "You are Charmed!" / "You are Poisoned!" before "you are not Charmed".
+- TEXT: 'look' printed "Stone floor| [Golden Bag]" and "[Treasury Chest]";
+  'event' said "Invasion of Plane 3"; 'top' said "1 Bosses Defeated".
+
 * Thu Dec 17 2026 DragonGL+ - 2026.12.17.01
 - COMBAT: 'shoot' looked only at the right hand: with a shield worn
   before the bow, it said "You hold no ranged weapon". The ranged weapon
