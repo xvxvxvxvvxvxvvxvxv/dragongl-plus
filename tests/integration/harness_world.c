@@ -503,9 +503,11 @@ int test_steps(void) {
     CHECK(in_chest != NULL, "no loot for the chest");
     in_chest[0].template_idx = dagger;
     in_chest[0].stack_count = 1;
+    in_chest[0].is_identified = false; /* named as in the inventory */
     fl->entity_grid[CY][CX - 1] = chest->entity_id;
     step(c, -1, 0);
-    CHECK(c->x == CX - 1 && c->backpack_count == 1 && said("You picked up"), "no pickup");
+    CHECK(c->x == CX - 1 && c->backpack_count == 1 && said("You picked up: ??? (unknown)"),
+          "no pickup, or an unidentified item named");
 
     /* Bleeding: every step costs 2 HP. */
     c->effects[c->effect_count++] =
