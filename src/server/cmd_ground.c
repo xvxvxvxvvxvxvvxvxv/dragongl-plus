@@ -334,15 +334,18 @@ bool cmd_throw(Client *c, const char *cmd, Game *game) {
  * without a direction. A creature next to the player is shot point-blank,
  * with disadvantage; no ammunition is spent when nothing is in range.*/
 bool cmd_shoot(Client *c, const char *cmd, Game *game) {
-    /*The weapon in either hand: a shield worn first takes the right one.*/
-    const ItemInstance *weapon =
-        (c->slot_hand_r.template_idx != -1 &&
-         item_database[c->slot_hand_r.template_idx].category == ITEM_WEAPON)
-            ? &c->slot_hand_r
-            : &c->slot_hand_l;
-    const ItemTemplate *w =
-        weapon->template_idx != -1 ? &item_database[weapon->template_idx] : NULL;
-    if (!w || w->category != ITEM_WEAPON || w->ammo == AMMO_NONE) {
+    /*The ranged weapon in either hand: a shield or a melee weapon may
+     * take the other one.*/
+    const ItemTemplate *w = NULL;
+    const ItemInstance *hands[] = {&c->slot_hand_r, &c->slot_hand_l};
+    for (int h = 0; h < 2 && !w; h++) {
+        if (hands[h]->template_idx != -1 &&
+            item_database[hands[h]->template_idx].category == ITEM_WEAPON &&
+            item_database[hands[h]->template_idx].ammo != AMMO_NONE) {
+            w = &item_database[hands[h]->template_idx];
+        }
+    }
+    if (!w) {
         send_text_to_client(c->sock, "[ERROR] You hold no ranged weapon (a bow, a crossbow, a "
                                      "sling or a blowgun).");
         return true;

@@ -266,10 +266,18 @@ static bool spend_ammo(Client *c, const ItemTemplate *w) {
 }
 
 /*The item the player strikes or shoots with: the weapon in either hand
- * (a shield worn first takes the right hand), else the right hand, else
- * the left one (never NULL; its template_idx is -1 bare-handed).*/
-static ItemInstance *wielded(Client *c) {
+ * (a shield worn first takes the right hand; a shot takes the ranged
+ * weapon even with a melee one in the other hand), else the right hand,
+ * else the left one (never NULL; its template_idx is -1 bare-handed).*/
+static ItemInstance *wielded(Client *c, bool shot) {
     ItemInstance *hands[] = {&c->slot_hand_r, &c->slot_hand_l};
+    for (int i = 0; shot && i < 2; i++) {
+        if (hands[i]->template_idx != -1 &&
+            item_database[hands[i]->template_idx].category == ITEM_WEAPON &&
+            item_database[hands[i]->template_idx].ammo != AMMO_NONE) {
+            return hands[i];
+        }
+    }
     for (int i = 0; i < 2; i++) {
         if (hands[i]->template_idx != -1 &&
             item_database[hands[i]->template_idx].category == ITEM_WEAPON) {
@@ -456,7 +464,7 @@ static void player_strike(Client *c, NPC *t, Game *game, bool shot) {
                             npc_name(t));
         return;
     }
-    ItemInstance *weapon = wielded(c);
+    ItemInstance *weapon = wielded(c, shot);
     const ItemTemplate *w =
         (weapon->template_idx != -1) ? &item_database[weapon->template_idx] : NULL;
     bool ranged = w && w->category == ITEM_WEAPON && w->ammo != AMMO_NONE;
