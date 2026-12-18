@@ -578,10 +578,11 @@ bool cmd_offer(Client *c, const char *cmd, Game *game) {
         c->trade_accepted = false;
         t->trade_accepted = false;
 
-        char item_name[64] = "None";
+        char item_name[128] = "None";
         if (c->trade_offer_item_idx != -1) {
-            strncpy(item_name,
-                    item_database[c->backpack[c->trade_offer_item_idx].template_idx].name, 63);
+            /*As the inventory shows it: an unidentified item stays unknown.*/
+            get_full_item_name(&c->backpack[c->trade_offer_item_idx], item_name,
+                               sizeof(item_name));
         }
         send_text_to_client(c->sock, "[TRADE] You bid: %lld gold, %s. Pending...", gold, item_name);
         send_text_to_client(t->sock, "[TRADE] %s offers: %lld gold, %s.", c->username, gold,

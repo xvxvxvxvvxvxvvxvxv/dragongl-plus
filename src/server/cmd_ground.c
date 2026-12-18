@@ -76,8 +76,9 @@ static void collect(Game *game, Client *c, NPC *n) {
     } else if (npc_loot(&game->pools, n) && npc_loot(&game->pools, n)[0].stack_count > 0) {
         const ItemInstance *item = &npc_loot(&game->pools, n)[0];
         c->backpack[c->backpack_count++] = *item;
-        send_text_to_client(c->sock, "[SYSTEM] You have collected: %s",
-                            item_database[item->template_idx].name);
+        char got_name[128];
+        get_full_item_name(item, got_name, sizeof(got_name));
+        send_text_to_client(c->sock, "[SYSTEM] You have collected: %s", got_name);
         npc_set_active(game, n, false);
         n->respawn_timer = 0;
     } else {
@@ -151,8 +152,9 @@ bool cmd_get(Client *c, const char *cmd, Game *game) {
         if (n->archetype == ARCH_GOLD) {
             send_text_to_client(c->sock, "  %d. %d gold coins", i + 1, n->gold_drop);
         } else if (npc_loot(&game->pools, n) && npc_loot(&game->pools, n)[0].stack_count > 0) {
-            send_text_to_client(c->sock, "  %d. %s", i + 1,
-                                item_database[npc_loot(&game->pools, n)[0].template_idx].name);
+            char got_name[128];
+            get_full_item_name(&npc_loot(&game->pools, n)[0], got_name, sizeof(got_name));
+            send_text_to_client(c->sock, "  %d. %s", i + 1, got_name);
         } else {
             send_text_to_client(c->sock, "  %d. Treasure chest", i + 1);
         }
@@ -183,8 +185,9 @@ bool cmd_drop(Client *c, const char *cmd, Game *game) {
         send_text_to_client(c->sock, "[SYSTEM] Unable to drop item: too many items on the ground.");
         return true;
     }
-    send_text_to_client(c->sock, "[ACTION] You dropped %s on the ground.",
-                        item_database[item->template_idx].name);
+    char dropped_name[128];
+    get_full_item_name(item, dropped_name, sizeof(dropped_name));
+    send_text_to_client(c->sock, "[ACTION] You dropped %s on the ground.", dropped_name);
     remove_carried(c, found_idx, in_belt);
     return true;
 }
