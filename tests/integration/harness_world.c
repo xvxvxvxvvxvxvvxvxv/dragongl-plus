@@ -201,6 +201,20 @@ int test_search_and_disarm(void) {
     CHECK(easy->detected && said("something suspicious"), "passive perception missed it");
     CHECK(g_game.world->floors[FLOOR].map.data[0][CY][CX + 2] == VOXEL_TRAP, "not on the map");
 
+    /* A spear trap noticed in passing stays a wall, as a dart trap does. */
+    hx_reset_world();
+    c = hero(0, "rogue", FLOOR, CX, CY);
+    c->wis = 18;
+    Trap *spear = trap_at(FLOOR, TRAP_SPRING_SPEAR, CX, CY - 3);
+    spear->wall_dir = 2; /* fires south onto (CX, CY - 2) */
+    spear->detection_dc = 12;
+    g_game.world->floors[FLOOR].map.data[0][CY - 3][CX] = VOXEL_WALL;
+    check_traps(c, &g_game);
+    heard(c);
+    CHECK(spear->detected && said("spear trap"), "passive perception missed the spear trap");
+    CHECK(g_game.world->floors[FLOOR].map.data[0][CY - 3][CX] == VOXEL_WALL,
+          "the spear trap's wall became a trap tile");
+
     hx_reset_world();
     c = hero(0, "rogue", FLOOR, CX, CY);
     Trap *t = trap_at(FLOOR, TRAP_PIT, CX + 1, CY);
@@ -296,6 +310,7 @@ int test_look_and_examine(void) {
     CHECK(said("| TILE   | GROUND / WALL"), "no table header");
     CHECK(said("(HP:7/30)"), "the neighbour is not listed");
     CHECK(said("VERY RICH"), "the gold vein is not rated");
+    CHECK(said("| Gold Vein ") && !said("Unknown Terrain"), "the gold vein has no terrain name");
     g_game.world->floors[FLOOR].map.data[0][CY - 1][CX] = VOXEL_OBSIDIAN;
     run(c, "examine");
     CHECK(!said("Raw magic crystal"), "obsidian rated as a crystal");
@@ -354,6 +369,11 @@ int test_town_services(void) {
     c->xp = 150;
     run(c, "pray");
     CHECK(c->hp == 35 && c->xp == 50, "prayer: HP %d, XP %d", c->hp, c->xp);
+    /* One HP short of the top: the message gives the 1 HP gained. */
+    c->hp = c->max_hp - 1;
+    c->xp = 150;
+    run(c, "pray");
+    CHECK(c->hp == c->max_hp && said("Restores 1 HP"), "the prayer said more HP than it gave");
     return 0;
 }
 
@@ -394,6 +414,11 @@ int test_mining(void) {
     c->hp = 40;
     run(c, "tunnel north");
     CHECK(c->hp == 55 && fl->map.data[0][CY - 1][CX] == VOXEL_FLOOR, "mushrooms: HP %d", c->hp);
+    /* One HP short of the top: the message gives the 1 HP gained. */
+    fl->map.data[0][CY - 1][CX] = VOXEL_MUSHROOM_GLOW;
+    c->hp = c->max_hp - 1;
+    run(c, "tunnel north");
+    CHECK(c->hp == c->max_hp && said("(+1 HP)"), "mushrooms said more HP than they gave");
     c->backpack_count = 0;
 
     int pick = item_named("Miner's");
@@ -478,9 +503,11 @@ int test_steps(void) {
     CHECK(in_chest != NULL, "no loot for the chest");
     in_chest[0].template_idx = dagger;
     in_chest[0].stack_count = 1;
+    in_chest[0].is_identified = false; /* named as in the inventory */
     fl->entity_grid[CY][CX - 1] = chest->entity_id;
     step(c, -1, 0);
-    CHECK(c->x == CX - 1 && c->backpack_count == 1 && said("You picked up"), "no pickup");
+    CHECK(c->x == CX - 1 && c->backpack_count == 1 && said("You picked up: ??? (unknown)"),
+          "no pickup, or an unidentified item named");
 
     /* Bleeding: every step costs 2 HP. */
     c->effects[c->effect_count++] =
@@ -534,7 +561,20 @@ int test_ground_journal(void) {
     NPC *walked = npc_spawn_gold(&g_game, FLOOR, CX, CY + 1, 30);
     CHECK(pile != NULL && walked != NULL, "no gold pile");
     int id = pile->entity_id, walked_id = walked->entity_id;
+    /* An item 'get' could not take (a full backpack) stays on the ground
+     * after a crash too: it is not in the journal. */
+    ItemInstance dagger = {0};
+    dagger.template_idx = item_named("Dagger");
+    dagger.stack_count = 1;
+    NPC *left = npc_spawn_item(&g_game, FLOOR, CX - 1, CY, &dagger);
+    CHECK(left != NULL, "no item on the ground");
+    int left_id = left->entity_id;
     CHECK(save_world_state(&g_game), "the world was not saved");
+    int carried = c->backpack_count;
+    c->backpack_count = MAX_BACKPACK;
+    run(c, "get w");
+    c->backpack_count = carried;
+    CHECK(said("Backpack full") && left->active, "the item left on the ground was taken");
     uint64_t gold = c->gold;
     run(c, "get e");
     CHECK(c->gold == gold + 120 && !pile->active, "the pile was not picked up");
@@ -551,6 +591,11 @@ int test_ground_journal(void) {
                                                             g_game.npcs[i].entity_id == walked_id));
     }
     CHECK(!on_ground, "the gold picked up is on the ground again");
+    bool still_there = false;
+    for (int i = 0; i < MAX_NPCS; i++) {
+        still_there = still_there || (g_game.npcs[i].active && g_game.npcs[i].entity_id == left_id);
+    }
+    CHECK(still_there, "the item a full backpack could not take is gone after a crash");
 
     /* A second crash before an autosave: still not there. */
     CHECK(load_or_generate_world(&g_game), "the world did not load twice");

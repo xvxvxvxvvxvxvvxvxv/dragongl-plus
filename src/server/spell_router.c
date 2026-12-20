@@ -179,9 +179,15 @@ void spell_router_terrain(Game *game, Client *c, const SpellTemplate *sp, int x,
     }
     Floor *floor = &game->world->floors[c->floor_id];
     int radius = sp->effect.radius > 0 ? sp->effect.radius : 2;
+    /*The caster's cell keeps what it was (a door, the stairs, water...):
+     * the stamp changes stone floor only, so restoring it undoes exactly
+     * what the stamp did there and the cell stays passable.*/
+    VoxelType under_caster = floor->map.data[0][c->y][c->x];
     int changed = spell_terrain_stamp(floor, x, y, radius, k_terrain[t].voxel, true);
-    /*The caster's cell always stays passable.*/
-    floor->map.data[0][c->y][c->x] = VOXEL_FLOOR;
+    if (floor->map.data[0][c->y][c->x] != under_caster) {
+        floor->map.data[0][c->y][c->x] = under_caster;
+        changed--;
+    }
     send_text_to_client(c->sock, "  > %s: %d cells %s.", sp->name, changed, k_terrain[t].what);
     server_log("MAGIC", "%s: %s at (%d,%d) floor %d [radius %d, %d cells].", c->username, sp->name,
                x, y, c->floor_id, radius, changed);

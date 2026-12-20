@@ -131,14 +131,24 @@ bool cmd_stats(Client *c, const char *cmd, Game *game) {
     int ac = get_player_ac(c);
     int ac_base =
         (c->slot_body.template_idx != -1) ? item_database[c->slot_body.template_idx].ac_base : 0;
-    //Weapon equipped
+    //Weapon equipped: the one in either hand (a shield worn first takes the
+    //right hand), else what the right or left hand holds, as in combat
     const char *weapon_name = "Bare hands";
     char weapon_buf[128];
-    if (c->slot_hand_r.template_idx != -1) {
-        get_full_item_name(&c->slot_hand_r, weapon_buf, sizeof(weapon_buf));
-        weapon_name = weapon_buf;
+    const ItemInstance *held = NULL;
+    if (c->slot_hand_r.template_idx != -1 &&
+        item_database[c->slot_hand_r.template_idx].category == ITEM_WEAPON) {
+        held = &c->slot_hand_r;
+    } else if (c->slot_hand_l.template_idx != -1 &&
+               item_database[c->slot_hand_l.template_idx].category == ITEM_WEAPON) {
+        held = &c->slot_hand_l;
+    } else if (c->slot_hand_r.template_idx != -1) {
+        held = &c->slot_hand_r;
     } else if (c->slot_hand_l.template_idx != -1) {
-        get_full_item_name(&c->slot_hand_l, weapon_buf, sizeof(weapon_buf));
+        held = &c->slot_hand_l;
+    }
+    if (held) {
+        get_full_item_name(held, weapon_buf, sizeof(weapon_buf));
         weapon_name = weapon_buf;
     }
     //Proficiency bonus: +2 at levels 1-4, +3 at 5-8, ... (as in combat)

@@ -95,15 +95,25 @@ static void award_kill_xp(Game *game, Client *c, const NPC *t, int xp_gained, in
     }
 }
 
-bool client_can_act(Client *c) {
-    static const ConditionType k_blocking[] = {COND_PARALYZED, COND_STUNNED, COND_UNCONSCIOUS,
-                                               COND_PETRIFIED, COND_FROZEN,  COND_INCAPACITATED};
+static const ConditionType k_blocking[] = {COND_PARALYZED, COND_STUNNED, COND_UNCONSCIOUS,
+                                           COND_PETRIFIED, COND_FROZEN,  COND_INCAPACITATED};
+
+/*The first condition that keeps the player from acting, or -1; says nothing.*/
+static int blocking_condition(Client *c) {
     for (size_t i = 0; i < sizeof(k_blocking) / sizeof(k_blocking[0]); i++) {
         if (rules_has_condition_t(c->effects, c->effect_count, k_blocking[i])) {
-            send_text_to_client(c->sock, "[SYSTEM] You are %s and cannot act!",
-                                condition_to_name(k_blocking[i]));
-            return false;
+            return (int)i;
         }
+    }
+    return -1;
+}
+
+bool client_can_act(Client *c) {
+    int i = blocking_condition(c);
+    if (i >= 0) {
+        send_text_to_client(c->sock, "[SYSTEM] You are %s and cannot act!",
+                            condition_to_name(k_blocking[i]));
+        return false;
     }
     return true;
 }
@@ -255,9 +265,25 @@ static bool spend_ammo(Client *c, const ItemTemplate *w) {
     return false;
 }
 
-/*The item the player strikes or shoots with: the right hand, else the
- * left one (never NULL; its template_idx is -1 bare-handed).*/
-static ItemInstance *wielded(Client *c) {
+/*The item the player strikes or shoots with: the weapon in either hand
+ * (a shield worn first takes the right hand; a shot takes the ranged
+ * weapon even with a melee one in the other hand), else the right hand,
+ * else the left one (never NULL; its template_idx is -1 bare-handed).*/
+static ItemInstance *wielded(Client *c, bool shot) {
+    ItemInstance *hands[] = {&c->slot_hand_r, &c->slot_hand_l};
+    for (int i = 0; shot && i < 2; i++) {
+        if (hands[i]->template_idx != -1 &&
+            item_database[hands[i]->template_idx].category == ITEM_WEAPON &&
+            item_database[hands[i]->template_idx].ammo != AMMO_NONE) {
+            return hands[i];
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        if (hands[i]->template_idx != -1 &&
+            item_database[hands[i]->template_idx].category == ITEM_WEAPON) {
+            return hands[i];
+        }
+    }
     return (c->slot_hand_r.template_idx != -1) ? &c->slot_hand_r : &c->slot_hand_l;
 }
 
@@ -438,7 +464,7 @@ static void player_strike(Client *c, NPC *t, Game *game, bool shot) {
                             npc_name(t));
         return;
     }
-    ItemInstance *weapon = wielded(c);
+    ItemInstance *weapon = wielded(c, shot);
     const ItemTemplate *w =
         (weapon->template_idx != -1) ? &item_database[weapon->template_idx] : NULL;
     bool ranged = w && w->category == ITEM_WEAPON && w->ammo != AMMO_NONE;
@@ -624,7 +650,7 @@ void perform_attack_npc(NPC *n, Client *c, Game *game) {
      * unless he cannot move; adamantine armour turns a critical into a hit.*/
     WornTotals worn;
     player_worn(c, &worn);
-    if (worn.displacement && client_can_act(c)) {
+    if (worn.displacement && blocking_condition(c) < 0) { /*no "cannot act" for a defender*/
         sit.dis = true;
     }
 

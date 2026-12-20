@@ -295,7 +295,9 @@ bool cmd_sell(Client *c, const char *cmd, Game *game) {
         npc_shop_any(&game->pools, m)->item_stock[shelf]++;
     }
     c->gold += final_val;
-    send_text_to_client(c->sock, "[STORE] Sold %s for %lu gp.", item_database[template_idx].name,
+    char sold_name[128];
+    get_full_item_name(&c->backpack[si], sold_name, sizeof(sold_name)); /*unidentified stays so*/
+    send_text_to_client(c->sock, "[STORE] Sold %s for %lu gp.", sold_name,
                         (unsigned long)final_val);
     if (c->backpack[si].stack_count > 1) {
         c->backpack[si].stack_count--;
@@ -382,8 +384,14 @@ bool cmd_haggle(Client *c, const char *cmd, Game *game) {
     c->pending_trade_price = price;
     c->pending_trade_merchant_id = m->entity_id;
     c->pending_trade_is_buy = is_buying;
+    char offer_name[128];
+    if (is_buying) {
+        snprintf(offer_name, sizeof(offer_name), "%s", item_database[template_idx].name);
+    } else {
+        get_full_item_name(&c->backpack[item_idx], offer_name, sizeof(offer_name));
+    }
     send_text_to_client(c->sock, "[STORE] Current offer for %s%s: %lu gp. Use '%s %d' to confirm.",
-                        is_buying ? "" : "your ", item_database[template_idx].name,
+                        is_buying ? "" : "your ", offer_name,
                         (unsigned long)price, is_buying ? "buy" : "sell", item_idx + 1);
     return true;
 }

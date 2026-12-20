@@ -397,7 +397,8 @@ static void study_summary(Client *c, const StudyTally *t) {
  * class (study, pray, awaken, ...) inside the temple of his class on floor
  * 0, and learns the spells his level allows. The book is never consumed: a
  * spell is cast from its book, so it must be kept.*/
-static void learn_from_book(Client *c, int number, ItemTemplate *tmpl, const char *ritual_word) {
+static void learn_from_book(Client *c, const char *ref, ItemTemplate *tmpl,
+                            const char *ritual_word) {
     if (!ritual_word) {
         send_text_to_client(
             c->sock,
@@ -420,8 +421,8 @@ static void learn_from_book(Client *c, int number, ItemTemplate *tmpl, const cha
         return;
     }
     if (strcmp(ritual_word, temple->ritual) != 0) {
-        send_text_to_client(c->sock, "[RITUAL] A %s learns with '%s %d', not with '%s'.",
-                            CLASSES[c->class_id].name, temple->ritual, number, ritual_word);
+        send_text_to_client(c->sock, "[RITUAL] A %s learns with '%s %s', not with '%s'.",
+                            CLASSES[c->class_id].name, temple->ritual, ref, ritual_word);
         return;
     }
     bool in_temple = (c->floor_id == 0 && c->x >= temple->x0 && c->x <= temple->x1 &&
@@ -429,8 +430,8 @@ static void learn_from_book(Client *c, int number, ItemTemplate *tmpl, const cha
     if (!in_temple) {
         send_text_to_client(c->sock,
                             "[RITUAL] To activate '%s' you must go to floor 0, in %s, "
-                            "and use the command '%s %d' while you are physically inside.",
-                            tmpl->name, temple->name, temple->ritual, number);
+                            "and use the command '%s %s' while you are physically inside.",
+                            tmpl->name, temple->name, temple->ritual, ref);
         return;
     }
     send_text_to_client(c->sock, "[RITUAL] %s... '%s' (you are in %s, level %d):", temple->ritual,
@@ -487,21 +488,31 @@ static void item_use_vfx(Game *game, const Client *c, const char *name) {
 }
 
 /*Oil refills the first lantern (light radius > 6) in a hand or on the
- * belt; false after the message when there is none.*/
+ * belt that is not full; false after the message when there is none (the
+ * flask is kept).*/
 static bool use_fuel(Client *c, const ItemTemplate *fuel) {
     ItemInstance *ls[] = {&c->slot_hand_r, &c->slot_hand_l, &c->belt[0],
                           &c->belt[1],     &c->belt[2],     &c->belt[3]};
+    const ItemTemplate *full = NULL;
     for (int j = 0; j < 6; j++) {
         if (ls[j]->template_idx == -1) {
             continue;
         }
         const ItemTemplate *lit = &item_database[ls[j]->template_idx];
         if (lit->category == ITEM_LIGHT_SOURCE && lit->light_radius > 6) {
+            if (ls[j]->durability >= lit->max_durability) {
+                full = lit;
+                continue;
+            }
             ls[j]->durability = lit->max_durability;
             send_text_to_client(c->sock, "[SYSTEM] You have replenished your %s with %s.",
                                 lit->name, fuel->name);
             return true;
         }
+    }
+    if (full) {
+        send_text_to_client(c->sock, "[OBJECT] %s is already full of fuel.", full->name);
+        return false;
     }
     send_text_to_client(c->sock,
                         "[ERROR] You don't have a lantern to refill in hand or on the belt.");
@@ -510,8 +521,9 @@ static bool use_fuel(Client *c, const ItemTemplate *fuel) {
 
 /*Food: a ration heals a little and ends hunger.*/
 static void use_healing(Game *game, Client *c, const ItemTemplate *tmpl) {
-    int healed = tmpl->heal_amount;
-    c->hp = c->hp + healed > c->max_hp ? c->max_hp : c->hp + healed;
+    int before = c->hp;
+    c->hp = c->hp + tmpl->heal_amount > c->max_hp ? c->max_hp : c->hp + tmpl->heal_amount;
+    int healed = c->hp - before; /*what the HP gained, not the full amount*/
     if (item_is_food(tmpl)) {
         c->hunger_level = 0;
         send_text_to_client(c->sock, "[ITEM] You ate %s. Hunger fully satisfied! (+%d HP).",
@@ -683,7 +695,10 @@ bool cmd_use(Client *c, const char *cmd, Game *game) {
         return true;
     }
     if (tmpl->category == ITEM_BOOK) {
-        learn_from_book(c, in_belt ? 1 : idx + 1, tmpl, ritual);
+        /*A number names a backpack slot: a book on the belt goes by name.*/
+        char ref[16];
+        snprintf(ref, sizeof(ref), "%d", idx + 1);
+        learn_from_book(c, in_belt ? tmpl->name : ref, tmpl, ritual);
         return true;
     }
     if (tmpl->cast_spell_idx >= 0) {

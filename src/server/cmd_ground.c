@@ -62,6 +62,11 @@ static bool direction_step(const char *word, int *dx, int *dy) {
 /*Takes one thing from the ground: gold into the purse, an item into the
  * backpack, or the loot of a closed chest onto the ground.*/
 static void collect(Game *game, Client *c, NPC *n) {
+    if (n->archetype != ARCH_GOLD && npc_loot(&game->pools, n) &&
+        npc_loot(&game->pools, n)[0].stack_count > 0 && c->backpack_count >= MAX_BACKPACK) {
+        send_text_to_client(c->sock, "[SYSTEM] Backpack full! Unable to collect.");
+        return; /*the item stays on the ground, and out of the journal*/
+    }
     ground_journal_taken(game, n); /*before the save of the character*/
     if (n->archetype == ARCH_GOLD) {
         c->gold += (uint64_t)(n->gold_drop > 0 ? n->gold_drop : 0);
@@ -70,13 +75,10 @@ static void collect(Game *game, Client *c, NPC *n) {
         npc_set_active(game, n, false);
     } else if (npc_loot(&game->pools, n) && npc_loot(&game->pools, n)[0].stack_count > 0) {
         const ItemInstance *item = &npc_loot(&game->pools, n)[0];
-        if (c->backpack_count >= MAX_BACKPACK) {
-            send_text_to_client(c->sock, "[SYSTEM] Backpack full! Unable to collect.");
-            return;
-        }
         c->backpack[c->backpack_count++] = *item;
-        send_text_to_client(c->sock, "[SYSTEM] You have collected: %s",
-                            item_database[item->template_idx].name);
+        char got_name[128];
+        get_full_item_name(item, got_name, sizeof(got_name));
+        send_text_to_client(c->sock, "[SYSTEM] You have collected: %s", got_name);
         npc_set_active(game, n, false);
         n->respawn_timer = 0;
     } else {
@@ -150,8 +152,9 @@ bool cmd_get(Client *c, const char *cmd, Game *game) {
         if (n->archetype == ARCH_GOLD) {
             send_text_to_client(c->sock, "  %d. %d gold coins", i + 1, n->gold_drop);
         } else if (npc_loot(&game->pools, n) && npc_loot(&game->pools, n)[0].stack_count > 0) {
-            send_text_to_client(c->sock, "  %d. %s", i + 1,
-                                item_database[npc_loot(&game->pools, n)[0].template_idx].name);
+            char got_name[128];
+            get_full_item_name(&npc_loot(&game->pools, n)[0], got_name, sizeof(got_name));
+            send_text_to_client(c->sock, "  %d. %s", i + 1, got_name);
         } else {
             send_text_to_client(c->sock, "  %d. Treasure chest", i + 1);
         }
@@ -182,8 +185,9 @@ bool cmd_drop(Client *c, const char *cmd, Game *game) {
         send_text_to_client(c->sock, "[SYSTEM] Unable to drop item: too many items on the ground.");
         return true;
     }
-    send_text_to_client(c->sock, "[ACTION] You dropped %s on the ground.",
-                        item_database[item->template_idx].name);
+    char dropped_name[128];
+    get_full_item_name(item, dropped_name, sizeof(dropped_name));
+    send_text_to_client(c->sock, "[ACTION] You dropped %s on the ground.", dropped_name);
     remove_carried(c, found_idx, in_belt);
     return true;
 }
@@ -287,6 +291,9 @@ bool cmd_throw(Client *c, const char *cmd, Game *game) {
         send_text_to_client(c->sock, "[SYSTEM] Item '%s' not found in your inventory.", item_query);
         return true;
     }
+    if (!client_can_act(c)) { /*paralysed, stunned...: no throw, as no blow*/
+        return true;
+    }
     ItemInstance *carried = in_belt ? &c->belt[found_idx] : &c->backpack[found_idx];
     const ItemTemplate *t_item = &item_database[carried->template_idx];
     int range = t_item->category == ITEM_AMMO ? 8 : 5;
@@ -327,11 +334,18 @@ bool cmd_throw(Client *c, const char *cmd, Game *game) {
  * without a direction. A creature next to the player is shot point-blank,
  * with disadvantage; no ammunition is spent when nothing is in range.*/
 bool cmd_shoot(Client *c, const char *cmd, Game *game) {
-    const ItemInstance *weapon =
-        (c->slot_hand_r.template_idx != -1) ? &c->slot_hand_r : &c->slot_hand_l;
-    const ItemTemplate *w =
-        weapon->template_idx != -1 ? &item_database[weapon->template_idx] : NULL;
-    if (!w || w->category != ITEM_WEAPON || w->ammo == AMMO_NONE) {
+    /*The ranged weapon in either hand: a shield or a melee weapon may
+     * take the other one.*/
+    const ItemTemplate *w = NULL;
+    const ItemInstance *hands[] = {&c->slot_hand_r, &c->slot_hand_l};
+    for (int h = 0; h < 2 && !w; h++) {
+        if (hands[h]->template_idx != -1 &&
+            item_database[hands[h]->template_idx].category == ITEM_WEAPON &&
+            item_database[hands[h]->template_idx].ammo != AMMO_NONE) {
+            w = &item_database[hands[h]->template_idx];
+        }
+    }
+    if (!w) {
         send_text_to_client(c->sock, "[ERROR] You hold no ranged weapon (a bow, a crossbow, a "
                                      "sling or a blowgun).");
         return true;

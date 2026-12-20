@@ -770,11 +770,13 @@ AINodeStatus ai_void_crawler_behavior(Game *game, NPC *npc, Client *clients, int
                 /*A power of the mind: magic, for the items that ward it.*/
                 bool saved = player_save(target, ABILITY_WIS, 14, SAVE_MAGIC, NULL);
                 if (!saved) {
-                    send_text_to_client(target->sock,
-                                        "[DANGER] The Boss enters your mind! You are Charmed!");
                     /*The value names the charmer: the character cannot attack
-                     * it (LORE.md, Charmed), only it.*/
-                    player_add_condition(target, COND_CHARMED, 3, npc->entity_id);
+                     * it (LORE.md, Charmed), only it. An immune character is
+                     * told so by player_add_condition.*/
+                    if (player_add_condition(target, COND_CHARMED, 3, npc->entity_id)) {
+                        send_text_to_client(
+                            target->sock, "[DANGER] The Boss enters your mind! You are Charmed!");
+                    }
                     return AI_SUCCESS;
                 }
                 send_text_to_client(target->sock,
@@ -790,9 +792,10 @@ AINodeStatus ai_void_crawler_behavior(Game *game, NPC *npc, Client *clients, int
                 /*Mucus only: this option replaces the melee attack.*/
                 bool saved = player_save(target, ABILITY_CON, 14, SAVE_GAS, NULL);
                 if (!saved) {
-                    send_text_to_client(target->sock,
-                                        "[DANGER] You are engulfed by Mucus! You are Poisoned!");
-                    player_add_condition(target, COND_POISONED, 3, -2);
+                    if (player_add_condition(target, COND_POISONED, 3, -2)) {
+                        send_text_to_client(
+                            target->sock, "[DANGER] You are engulfed by Mucus! You are Poisoned!");
+                    }
                 } else {
                     send_text_to_client(target->sock, "[DANGER] You dodge the Mucous Cloud!");
                 }

@@ -367,10 +367,10 @@ void player_items_round(Game *game, Client *c) {
         if (t->worn.regen_rounds <= 0 || game->total_turns % t->worn.regen_rounds != 0) {
             continue;
         }
-        int heal = roll_dice(&t->worn.regen);
+        int heal = roll_dice(&t->worn.regen), before = c->hp;
         c->hp = c->hp + heal > c->max_hp ? c->max_hp : c->hp + heal;
         send_text_to_client(c->sock, "[MAGIC] Your %s mends your wounds: +%d HP (HP: %d/%d).",
-                            t->name, heal, c->hp, c->max_hp);
+                            t->name, c->hp - before, c->hp, c->max_hp);
         send_detailed_state(game, c);
     }
 }
@@ -502,10 +502,10 @@ bool item_use_apply(Game *game, Client *c, const ItemTemplate *t) {
         send_text_to_client(c->sock, "[ITEM] Your exhaustion is gone.");
     }
     if (u->heal.count > 0 || u->heal.bonus > 0) {
-        int healed = roll_dice(&u->heal);
+        int healed = roll_dice(&u->heal), before = c->hp;
         c->hp = c->hp + healed > c->max_hp ? c->max_hp : c->hp + healed;
         send_text_to_client(c->sock, "[ITEM] You drink %s and recover %d HP (HP: %d/%d).", t->name,
-                            healed, c->hp, c->max_hp);
+                            c->hp - before, c->hp, c->max_hp);
     }
     use_harm(c, t, rounds);
     use_bonuses(c, u, rounds);

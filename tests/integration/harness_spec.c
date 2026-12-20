@@ -275,6 +275,14 @@ int test_spec_throw(void) {
     CHECK(c->backpack[0].stack_count == 3 && said("towards the west"), "threw west");
     run(c, "throw 1 east");
     CHECK(c->backpack[0].stack_count == 2 && said("towards the east"), "threw by number");
+    /* A paralysed character throws nothing, as he strikes no blow. */
+    afflict(c, "Paralyzed");
+    int hp = m->hp;
+    run(c, "throw dart s");
+    CHECK(c->backpack[0].stack_count == 2 && m->hp == hp && said("cannot act") &&
+              !said("You throw"),
+          "a paralysed character threw a dart");
+    c->effect_count = 0;
     return 0;
 }
 
@@ -356,6 +364,14 @@ int test_spec_study_word(void) {
     CHECK(said("not with 'pray'"), "a wizard learned with the clerics' word");
     run(c, "study 1");
     CHECK(said("*** LEARNED ***"), "the wizards' word taught nothing");
+    /* A book on the belt has no backpack number: the hint names it. */
+    c->belt[0] = c->backpack[0];
+    c->backpack_count = 0;
+    char line[160], hint[200];
+    snprintf(line, sizeof(line), "drill %s", item_database[book].name);
+    snprintf(hint, sizeof(hint), "learns with 'study %s'", item_database[book].name);
+    run(c, line);
+    CHECK(said(hint) && !said("'study 1'"), "the hint for a belted book names backpack slot 1");
     return 0;
 }
 
@@ -541,6 +557,16 @@ int test_spec_trade(void) {
     run(a, "offer lots");
     CHECK(said("Usage: offer"), "offer without a number is silent");
     run(a, "offer 10");
+    /*bruno accepts; anna's 'trade bruno' again starts the trade anew: his
+     * acceptance of the old offer does not carry over to the new one.*/
+    run(b, "offer 5");
+    run(b, "accept");
+    CHECK(b->trade_accepted, "bruno could not accept");
+    run(a, "trade bruno");
+    CHECK(!b->trade_accepted && b->trade_offer_gold == 0 && a->trade_offer_gold == 0 &&
+              strcmp(a->trading_with, "bruno") == 0 && strcmp(b->trading_with, "anna") == 0,
+          "a restarted trade kept bruno's acceptance");
+    run(a, "offer 10");
     /*A third player's request to bruno, then cancelled, leaves the trade
      * of anna and bruno alone.*/
     Client *d = hero(2, "carla", FLOOR, CX + 2, CY + 1);
@@ -638,6 +664,19 @@ int test_spec_dm_commands(void) {
     move_npc(m, CX + 6, CY);
     run(c, "dm_shop 7 2");
     CHECK(said("No merchant within 5 steps"), "dm_shop reached 6 steps away");
+    /* A full shop takes nothing, and the DM is told so. */
+    move_npc(m, CX + 5, CY);
+    MerchantData *full = npc_shop_any(&g_game.pools, m);
+    while (full->item_count < MAX_SHOP_ITEMS) {
+        add_item_to_shop(full, 7, 1);
+    }
+    run(c, "dm_shop 8 2");
+    CHECK(said("is full") && !said("Added item") && full->item_count == MAX_SHOP_ITEMS,
+          "dm_shop claimed to add to a full shop");
+
+    uint64_t before = c->gold;
+    run(c, "dm_gold 500");
+    CHECK(c->gold == before + 500 && said("Gold changed by +500"), "dm_gold confirmation");
     return 0;
 }
 

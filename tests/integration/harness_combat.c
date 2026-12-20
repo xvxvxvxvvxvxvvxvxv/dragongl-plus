@@ -131,6 +131,24 @@ int test_weapons_and_arrows(void) {
     rules_force_d20(0);
     CHECK(m->hp < 1000 && said("point-blank"), "the bow did not shoot");
     CHECK(c->belt[0].template_idx == -1, "the last arrow is still on the belt");
+
+    /* A shield worn before the mace takes the right hand: the blow is
+     * still the mace's, and 'stats' names the mace. */
+    int shield = item_of(ITEM_SHIELD);
+    int mace = item_named("Mace");
+    CHECK(shield >= 0 && mace >= 0, "no shield or no mace in the data");
+    c->slot_hand_r = *give(c, shield, 1);
+    c->slot_hand_l = *give(c, mace, 1);
+    c->backpack_count = 0;
+    rules_force_d20(20);
+    hush(c);
+    perform_attack(c, m, &g_game);
+    heard(c);
+    rules_force_d20(0);
+    CHECK(said("You dash in and attack") && !said("bare hands"),
+          "the mace in the left hand was not used");
+    run(c, "stats");
+    CHECK(said("Weapon: Mace"), "stats did not name the mace");
     return 0;
 }
 

@@ -1639,7 +1639,9 @@ static void draw_chat(void) {
     if (g_app.chat[0] == '/') memmove(g_app.chat, g_app.chat + 1, strlen(g_app.chat));
     /*history*/
     if (in->keys[UIK_UP] && g_app.nhistory > 0) {
-        if (g_app.history_pos > 0) g_app.history_pos--;
+        /*only the last 32 lines are kept: stop at the oldest of them*/
+        int oldest = g_app.nhistory > 32 ? g_app.nhistory - 32 : 0;
+        if (g_app.history_pos > oldest) g_app.history_pos--;
         snprintf(g_app.chat, sizeof(g_app.chat), "%s", g_app.history[g_app.history_pos % 32]);
     }
     if (in->keys[UIK_DOWN] && g_app.history_pos < g_app.nhistory) {

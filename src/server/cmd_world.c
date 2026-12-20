@@ -87,6 +87,8 @@ static const char *get_voxel_name_it(VoxelType vt) {
         return "Ash";
     case VOXEL_OBSIDIAN:
         return "Obsidian";
+    case VOXEL_GOLD_VEIN:
+        return "Gold Vein";
     case VOXEL_MUSHROOM_GLOW:
         return "Bioluminescent Mushrooms";
     case VOXEL_CRYSTAL_BLUE:
@@ -167,7 +169,7 @@ static void look_underfoot(Client *c, Game *game, char *buf, size_t cap) {
     for (int i = 0; i < MAX_TOMBSTONES; i++) {
         if (game->tombstones[i].active && game->tombstones[i].floor_id == f &&
             game->tombstones[i].x == px && game->tombstones[i].y == py) {
-            buf_add(buf, cap, "| [Tombstone of %s - type 'list' to inspect]",
+            buf_add(buf, cap, " | [Tombstone of %s - type 'list' to inspect]",
                     game->tombstones[i].owner);
         }
     }
@@ -178,11 +180,11 @@ static void look_underfoot(Client *c, Game *game, char *buf, size_t cap) {
             continue;
         }
         if (n->archetype == ARCH_GOLD) {
-            buf_add(buf, cap, "| [Golden Bag]");
+            buf_add(buf, cap, " | [Golden Bag]");
         } else if (n->archetype == ARCH_TREASURE) {
-            buf_add(buf, cap, "| [Treasury Chest]");
+            buf_add(buf, cap, " | [Treasure Chest]");
         } else if (n->is_ghost) {
-            buf_add(buf, cap, "| [%s remains]", n->custom_name);
+            buf_add(buf, cap, " | [%s remains]", n->custom_name);
         } else if (n->archetype == ARCH_MERCHANT) {
             buf_add(buf, cap, " | [%s]", npc_shop_any(&game->pools, n)->shop_name);
         } else if (n->template) {
@@ -191,7 +193,7 @@ static void look_underfoot(Client *c, Game *game, char *buf, size_t cap) {
     }
     for (int i = 0; i < MAX_CLIENTS; i++) {
         if (other_player_at(c, &game->clients[i], px, py)) {
-            buf_add(buf, cap, "| [Player: %s]", game->clients[i].username);
+            buf_add(buf, cap, " | [Player: %s]", game->clients[i].username);
         }
     }
 }

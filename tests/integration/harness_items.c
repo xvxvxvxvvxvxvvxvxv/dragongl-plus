@@ -150,6 +150,19 @@ int test_use_items(void) {
     CHECK(c->slot_hand_l.durability == item_database[lantern].max_durability &&
               c->backpack[0].stack_count == 2,
           "the lantern was not refilled");
+    /* A full lantern keeps the flask; the next lantern that needs oil gets it. */
+    run(c, "use 1");
+    CHECK(said("already full") && c->backpack[0].stack_count == 2, "oil spent on a full lantern");
+    c->belt[0] = *give(c, lantern, 1);
+    c->backpack_count = 1;
+    c->belt[0].durability = 1;
+    run(c, "use 1");
+    CHECK(c->belt[0].durability == item_database[lantern].max_durability &&
+              c->backpack[0].stack_count == 1 && said("replenished"),
+          "oil went to the full lantern, not the empty one on the belt");
+    c->belt[0].template_idx = -1;
+    c->belt[0].stack_count = 0;
+    c->backpack[0].stack_count = 2;
     give(c, lantern, 1)->durability = 3;
     run(c, "fill 2");
     CHECK(c->backpack[1].durability == item_database[lantern].max_durability && said("You filled"),
@@ -275,6 +288,23 @@ int test_equipment(void) {
     CHECK(c->slot_hand_r.template_idx == sword, "the sword is not wielded");
     run(c, "remove hand_r");
     CHECK(c->slot_hand_r.template_idx == sword, "a cursed sword came off");
+
+    /* An unidentified item keeps its name hidden on the belt, on the
+     * ground and back in the backpack, as in the inventory. */
+    c->backpack_count = 0;
+    give(c, heal, 1)->is_identified = false;
+    run(c, "belt 1");
+    CHECK(c->belt[0].template_idx == heal && said("??? (unknown) moved to belt"),
+          "belt named an unidentified item: %s", hx_out);
+    run(c, "unbelt 1");
+    CHECK(c->backpack_count == 1 && said("??? (unknown) moved from belt"),
+          "unbelt named an unidentified item: %s", hx_out);
+    run(c, "drop 1");
+    CHECK(c->backpack_count == 0 && said("You dropped ??? (unknown)"),
+          "drop named an unidentified item: %s", hx_out);
+    run(c, "get");
+    CHECK(c->backpack_count == 1 && said("You have collected: ??? (unknown)"),
+          "get named an unidentified item: %s", hx_out);
     return 0;
 }
 
@@ -505,6 +535,6 @@ int test_social(void) {
     g_game.event.time_left = 600;
     run(a, "event");
     g_game.event.type = 0;
-    CHECK(said("Invasion of Plane 3") && said("Time left: 2 min"), "event: %s", hx_out);
+    CHECK(said("Invasion on floor 3") && said("Time left: 2 min"), "event: %s", hx_out);
     return 0;
 }

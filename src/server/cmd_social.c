@@ -180,8 +180,9 @@ static void show_leaderboard(Game *game, Client *c) {
             conquest_date(entries[i].conquered_at, date, sizeof(date));
             snprintf(conquest, sizeof(conquest), " - CONQUEROR %s", date);
         }
-        send_text_to_client(c->sock, "%d. %s (Level %d) - %d XP - %d Bosses Defeated%s", i + 1,
-                            entries[i].username, entries[i].level, entries[i].xp, bosses, conquest);
+        send_text_to_client(c->sock, "%d. %s (Level %d) - %d XP - %d %s Defeated%s", i + 1,
+                            entries[i].username, entries[i].level, entries[i].xp, bosses,
+                            bosses == 1 ? "Boss" : "Bosses", conquest);
     }
     send_text_to_client(c->sock, "Conquerors of the dungeon: %d", conquerors);
     send_text_to_client(c->sock, "===================================================");
@@ -339,7 +340,7 @@ bool cmd_event(Client *c, const char *cmd, Game *game) {
     } else {
         int mins_left = (game->event.time_left * 200) / 60000;
         int secs_left = ((game->event.time_left * 200) % 60000) / 1000;
-        send_text_to_client(c->sock, "[GLOBAL EVENT] Invasion of Plane %d!", game->event.floor_id);
+        send_text_to_client(c->sock, "[GLOBAL EVENT] Invasion on floor %d!", game->event.floor_id);
         send_text_to_client(c->sock, "  Goal: kill %d Skeletons - Progress: %d/%d",
                             game->event.goal, game->event.progress, game->event.goal);
         send_text_to_client(c->sock, "  Time left: %d min %d sec", mins_left, secs_left);
@@ -501,6 +502,12 @@ bool cmd_trade(Client *c, const char *cmd, Game *game) {
             c->trade_accepted = false;
 
             if (strcmp(t->trading_with, c->username) == 0) {
+                /*Both are told the trade starts anew: the other side's
+                 * offer and acceptance go too, or an 'accept' given to the
+                 * old offers would close the trade on the new ones.*/
+                t->trade_offer_item_idx = -1;
+                t->trade_offer_gold = 0;
+                t->trade_accepted = false;
                 send_text_to_client(
                     c->sock,
                     "[TRADE] Trade started with %s. Use 'offer <gold> [object_id]' and 'accept'.",
@@ -571,10 +578,11 @@ bool cmd_offer(Client *c, const char *cmd, Game *game) {
         c->trade_accepted = false;
         t->trade_accepted = false;
 
-        char item_name[64] = "None";
+        char item_name[128] = "None";
         if (c->trade_offer_item_idx != -1) {
-            strncpy(item_name,
-                    item_database[c->backpack[c->trade_offer_item_idx].template_idx].name, 63);
+            /*As the inventory shows it: an unidentified item stays unknown.*/
+            get_full_item_name(&c->backpack[c->trade_offer_item_idx], item_name,
+                               sizeof(item_name));
         }
         send_text_to_client(c->sock, "[TRADE] You bid: %lld gold, %s. Pending...", gold, item_name);
         send_text_to_client(t->sock, "[TRADE] %s offers: %lld gold, %s.", c->username, gold,

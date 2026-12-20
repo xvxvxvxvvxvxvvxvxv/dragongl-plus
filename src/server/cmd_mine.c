@@ -186,12 +186,14 @@ bool cmd_tunnel(Client *c, const char *cmd, Game *game) {
     } else if (voxel_is_crystal(vt)) {
         mine_crystal(game, c, f, tx, ty, vt);
     } else if (vt == VOXEL_MUSHROOM_GLOW) {
+        int before = c->hp;
         c->hp = (c->hp + 15 > c->max_hp) ? c->max_hp : c->hp + 15;
         f->map.data[0][ty][tx] = VOXEL_FLOOR;
         send_detailed_state(game, c);
         send_text_to_client(
             c->sock,
-            "[MINE] You extract the glowing mushrooms and absorb their life essence (+15 HP).");
+            "[MINE] You extract the glowing mushrooms and absorb their life essence (+%d HP).",
+            c->hp - before);
     } else if (vt == VOXEL_WALL || vt == VOXEL_ROCK) {
         mine_rock(game, c, f, tx, ty);
     } else if (digging_down && (vt == VOXEL_MUD || vt == VOXEL_SAND || vt == VOXEL_ASH ||

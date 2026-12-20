@@ -285,8 +285,9 @@ bool cmd_belt(Client *c, const char *cmd, Game *game) {
             if (c->belt[i].template_idx == -1) {
                 c->belt[i] = c->backpack[bi];
                 backpack_take_swap_last(c, bi);
-                send_text_to_client(c->sock, "[SYSTEM] %s moved to belt.",
-                                    item_database[c->belt[i].template_idx].name);
+                char belt_name[128];
+                get_full_item_name(&c->belt[i], belt_name, sizeof(belt_name));
+                send_text_to_client(c->sock, "[SYSTEM] %s moved to belt.", belt_name);
                 send_detailed_state(game, c); //Update client view radius
                 return true;
             }
@@ -338,8 +339,9 @@ bool cmd_unbelt(Client *c, const char *cmd, Game *game) {
         c->backpack[c->backpack_count++] = item;
         c->belt[slot_idx].template_idx = -1;
         c->belt[slot_idx].stack_count = 0;
-        send_text_to_client(c->sock, "[SYSTEM] %s moved from belt to backpack.",
-                            item_database[item.template_idx].name);
+        char belt_name[128];
+        get_full_item_name(&item, belt_name, sizeof(belt_name));
+        send_text_to_client(c->sock, "[SYSTEM] %s moved from belt to backpack.", belt_name);
         send_detailed_state(game, c);
     } else {
         send_text_to_client(

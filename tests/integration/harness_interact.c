@@ -192,6 +192,28 @@ int test_interact_ranged(void) {
     run(c, "shoot e");
     rules_force_d20(0);
     CHECK(said("within 4 tiles"), "shot past the sight in the dark");
+    /* A shield worn first takes the right hand: the bow in the left one
+     * still shoots. */
+    int shield = item_of(ITEM_SHIELD);
+    CHECK(shield >= 0, "no shield in the data");
+    c->slot_hand_r = *give(c, shield, 1);
+    c->slot_hand_l = *give(c, longbow, 1);
+    c->belt[1] = *give(c, arrows, 5);
+    c->backpack_count = 0;
+    m->x = CX + 3;
+    run(c, "shoot e");
+    CHECK(!said("You hold no ranged weapon") && said("You shoot your Longbow") &&
+              c->belt[1].stack_count == 4,
+          "the bow in the left hand did not shoot past a shield in the right");
+    /* A sword in the right hand, the bow in the left: the bow shoots. */
+    int sword = item_named("Longsword");
+    CHECK(sword >= 0, "no longsword in the data");
+    c->slot_hand_r = *give(c, sword, 1);
+    c->backpack_count = 0;
+    run(c, "shoot e");
+    CHECK(!said("You hold no ranged weapon") && said("You shoot your Longbow") &&
+              c->belt[1].stack_count == 3,
+          "the bow in the left hand did not shoot past a sword in the right: %s", hx_out);
     return 0;
 }
 
