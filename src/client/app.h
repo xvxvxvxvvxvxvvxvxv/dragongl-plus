@@ -129,6 +129,9 @@ void app_send(const char *fmt, ...);
 void app_apply_video_settings(void);
 /*Auto-walk to an explored tile (map window): stops when enemies show up.*/
 bool app_travel_to(int tx, int ty);
+/*Walk to a tile or, when someone stands there, up to them (and talk, trade
+ * or fight).*/
+void app_walk_to(int tx, int ty);
 
 /*screens.c*/
 void screens_draw(void);

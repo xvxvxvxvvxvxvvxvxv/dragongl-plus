@@ -197,7 +197,7 @@ bool cmd_stats(Client *c, const char *cmd, Game *game) {
             bool condition = condition_from_name(ef->name) != MAX_CONDITIONS;
             char rounds[32] = "persistent";
             if (!ef->is_persistent) {
-                snprintf(rounds, sizeof(rounds), "%d rounds", ef->duration_rounds);
+                beats_text(rounds, sizeof(rounds), ef->duration_rounds);
             }
             send_text_to_client(c->sock, "  %s%s (%s)", ef->name ? ef->name : "Effect",
                                 condition ? "" : " [effect]", rounds);

@@ -351,7 +351,7 @@ static void build_inventory(Client *c, MsgInventory *m) {
     }
     m->count = n;
     m->weight_now = get_current_weight(c);
-    m->weight_max = (float)c->str * 5.0f; /*kg, see get_movement_cooldown*/
+    m->weight_max = get_carry_limit(c); /*kg, see get_movement_cooldown*/
 }
 
 /* ------------------------------------------------------------------ */
@@ -465,13 +465,11 @@ static void build_shop(const Game *game, const NPC *merchant, MsgShop *m) {
             break;
         case ITEM_LIGHT_SOURCE:
             type = "Light";
-            snprintf(stats, sizeof(stats), "%d turns",
-                     it->max_durability > 0 ? it->max_durability : 100);
+            beats_text(stats, sizeof(stats), it->max_durability > 0 ? it->max_durability : 100);
             break;
         case ITEM_FUEL:
             type = "Fuel";
-            snprintf(stats, sizeof(stats), "%d turns",
-                     it->duration_turns > 0 ? it->duration_turns : 300);
+            beats_text(stats, sizeof(stats), it->duration_turns > 0 ? it->duration_turns : 300);
             break;
         case ITEM_AMMO:
             type = "Ammo";

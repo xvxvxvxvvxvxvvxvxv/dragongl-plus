@@ -236,8 +236,8 @@ bool spell_light(SpellContext *ctx) {
         send_text_to_client(c->sock, "[MAGIC] You cannot sustain another magical effect.");
         return true;
     }
-    send_text_to_client(c->sock, "[MAGIC] %s: you see %d cells around you for %d rounds.",
-                        ctx->sp->name, fx.value, fx.duration_rounds);
+    send_text_to_client(c->sock, "[MAGIC] %s: you see %d cells around you for %s.",
+                        ctx->sp->name, fx.value, BEATS_TEXT(fx.duration_rounds));
     send_detailed_state(ctx->game, c);
     return true;
 }
@@ -499,8 +499,8 @@ bool spell_summon(SpellContext *ctx) {
                             ctx->sp->name);
         return true;
     }
-    send_text_to_client(c->sock, "[MAGIC] %s: %d all%s fight%s for you for %d rounds.",
+    send_text_to_client(c->sock, "[MAGIC] %s: %d all%s fight%s for you for %s.",
                         ctx->sp->name, called, called == 1 ? "y" : "ies", called == 1 ? "s" : "",
-                        rounds);
+                        BEATS_TEXT(rounds));
     return true;
 }

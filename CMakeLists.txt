@@ -212,6 +212,7 @@ if(DRAGONGL_BUILD_CLIENT)
         src/client/main_client.c
         src/client/app.c
         src/client/screens.c
+        src/client/guide.c
         src/client/hud.c
         src/client/ui.c
         src/client/ui_icons.c

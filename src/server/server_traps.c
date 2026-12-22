@@ -90,7 +90,7 @@ static void trap_dart_wall(Game *game, Client *c, Trap *t) {
             if (!saved_poison && player_add_condition(c, COND_POISONED, 4, 0)) {
                 send_text_to_client(
                     c->sock, "[STATE] The poison on the dart enters your blood! "
-                             "You feel your strength abandon you... (Poisoned for 4 rounds)");
+                             "You feel your strength abandon you... (poisoned)");
             } else if (saved_poison) {
                 send_text_to_client(c->sock,
                                     "[STATE] The poison burns, but your constitution holds!");
@@ -180,7 +180,7 @@ static const TrapRule k_trap_rules[] = {
      "[STATE] The spores paralyze you completely!"},
     {TRAP_CURSE_RUNE, ABILITY_WIS, SAVE_MAGIC, DMG_NECROTIC, MAX_CONDITIONS, 0, NULL},
     {TRAP_ANTIMAGIC_ZONE, ABILITY_NONE, SAVE_PLAIN, DMG_FORCE, COND_SILENCED, 5,
-     "[STATE] The magic leaves you (Silenced for 5 rounds)!"},
+     "[STATE] The magic leaves you (silenced)!"},
     {TRAP_SLEEP_GAS, ABILITY_CON, SAVE_GAS, DAMAGE_UNTYPED, COND_UNCONSCIOUS, 3,
      "[STATE] The gas makes you lose consciousness..."},
     {TRAP_ILLUSION_MIRROR, ABILITY_WIS, SAVE_MAGIC, DMG_PSYCHIC, MAX_CONDITIONS, 0, NULL},

@@ -444,17 +444,19 @@ void prop_stairs(Mesh *m, float x, float z, int dir, bool down) {
             mesh_lathe(m, AT((float)s * 0.60f, 0, -0.52f), P, 8, 10, r, 1, &st);
         }
     } else {
+        Mat ar = mat(MAT_STAIRS, WHITE, 0.9f, SV_CUT); /*sinks when the hero is behind it*/
         for (int i = 0; i < 5; i++) {
             float h = 0.13f * (float)(i + 1);
             mesh_rbox(m, AT(0, h * 0.5f, -0.40f + 0.19f * (float)i), v3m(0.46f - 0.012f * (float)i, h * 0.5f, 0.12f), 0.025f, r, &st);
         }
         for (int s = -1; s <= 1; s += 2)
-            for (int i = 0; i < 3; i++) mesh_rbox(m, AT((float)s * 0.49f, 0.24f + 0.42f * (float)i, 0.42f), v3m(0.10f, 0.215f, 0.13f), 0.03f, r, &st);
+            for (int i = 0; i < 3; i++) mesh_rbox(m, AT((float)s * 0.49f, 0.24f + 0.42f * (float)i, 0.42f), v3m(0.10f, 0.215f, 0.13f), 0.03f, r, &ar);
         for (int i = 0; i < 7; i++) {
             float a = ((float)i + 0.5f) / 7.0f * MX_PI;
-            mesh_rbox(m, AT(-cosf(a) * 0.49f, 1.30f + sinf(a) * 0.40f, 0.42f), v3m(0.10f, 0.125f, i == 3 ? 0.16f : 0.13f), 0.025f, m3mul(r, m3rotz(MX_PI * 0.5f - a)), &st);
+            mesh_rbox(m, AT(-cosf(a) * 0.49f, 1.30f + sinf(a) * 0.40f, 0.42f), v3m(0.10f, 0.125f, i == 3 ? 0.16f : 0.13f), 0.025f, m3mul(r, m3rotz(MX_PI * 0.5f - a)), &ar);
         }
         Mat glow = matg(MAT_WHITE, RGBA8(90, 190, 235, 255), 0.55f);
+        glow.flags |= SV_CUT;
         for (int i = 0; i < 6; i++) { /*the light in the doorway, arched*/
             float x0 = -0.42f + 0.14f * (float)i, x1 = x0 + 0.14f;
             float t0 = 1.26f + 0.34f * sqrtf(fmaxf(0, 1 - x0 * x0 / 0.18f)), t1 = 1.26f + 0.34f * sqrtf(fmaxf(0, 1 - x1 * x1 / 0.18f));

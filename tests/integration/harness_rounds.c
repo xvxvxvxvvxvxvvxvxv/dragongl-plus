@@ -505,6 +505,32 @@ int test_starting_gear(void) {
             CHECK(it->is_identified && it->blessing == BLESS_NORMAL && it->stack_count == 1,
                   "class %s: %s", CLASSES[k].name, item_database[it->template_idx].name);
         }
+        /* DragonGL+: two healing potions on the belt, nobody overloaded, the
+         * best roll where the class needs it and the next in Constitution. */
+        int potions = 0;
+        for (int b = 0; b < MAX_BELT; b++) {
+            potions += c->belt[b].template_idx >= 0 &&
+                       !strcmp(item_database[c->belt[b].template_idx].name, "Potion of Healing");
+        }
+        CHECK(potions == 2, "class %s starts with %d potions", CLASSES[k].name, potions);
+        int roll[6] = {7, 9, 5, 16, 3, 14};
+        gift_scores(roll, c->class_id);
+        CHECK(roll[2] == 14, "class %s: constitution %d", CLASSES[k].name, roll[2]);
+        int sum = 0, best = 0;
+        for (int i = 0; i < 6; i++) {
+            sum += roll[i];
+            best = roll[i] > roll[best] ? i : best;
+        }
+        static const int k_key[CLASS_COUNT] = {
+            [CLASS_BARBARIAN] = 0, [CLASS_BARD] = 5,     [CLASS_CLERIC] = 4,  [CLASS_DRUID] = 4,
+            [CLASS_FIGHTER] = 0,   [CLASS_MONK] = 1,     [CLASS_PALADIN] = 0, [CLASS_RANGER] = 1,
+            [CLASS_ROGUE] = 1,     [CLASS_SORCERER] = 5, [CLASS_WARLOCK] = 5, [CLASS_WIZARD] = 3,
+        };
+        CHECK(sum == 54 && roll[best] == 16 && best == k_key[k], "class %s: best score in %d",
+              CLASSES[k].name, best);
+        for (int b = 0; b < MAX_BELT; b++) {
+            c->belt[b].template_idx = -1;
+        }
     }
     return 0;
 }

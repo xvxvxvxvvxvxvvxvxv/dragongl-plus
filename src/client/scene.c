@@ -548,7 +548,7 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
     float flick = 0.92f + 0.05f * sinf((float)time * 11.0f) + 0.03f * sinf((float)time * 23.7f);
     if (!in->title_mode) {
         float tr = (float)vr * 1.05f + 2.5f;
-        add_light(L, &nl, v3add(pp, v3m(0.2f, 1.8f, 0.2f)), 1.0f, 0.78f, 0.52f, tr, (1.5f - day * 1.0f) * flick);
+        add_light(L, &nl, v3add(pp, v3m(0.2f, 1.8f, 0.2f)), 1.0f, 0.78f, 0.52f, tr, (1.85f - day * 1.35f) * flick);
     }
     GfxLight tmp[GFX_MAX_LIGHTS];
     int nf = fx_lights(tmp, 8);
@@ -768,6 +768,36 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
         }
     }
 
+    /*--- the way to go: chevrons on the ground before the hero, a marker
+     * over the place ---*/
+    if (in->guide && !in->title_mode) {
+        float gx = (float)in->guide_x - pp.x, gz = (float)in->guide_y - pp.z, gd = sqrtf(gx * gx + gz * gz);
+        if (gd > 1.6f) {
+            v3 d = v3m(gx / gd, 0, gz / gd), s = v3m(-d.z, 0, d.x);
+            int n = gd > 4.0f ? 3 : gd > 2.8f ? 2 : 1;
+            for (int i = 0; i < n; i++) {
+                float k = fmodf((float)time * 0.9f + (float)i / 3.0f, 1.0f), r = 0.95f + k * 1.15f, a = sinf(k * MX_PI);
+                Mat mt = matg(MAT_WHITE, RGBA8(255, 202, 84, (int)(235.0f * a)), 0.75f);
+                mt.flags = SV_UNLIT;
+                v3 tip = v3add(v3m(pp.x, 0.05f, pp.z), v3scale(d, r + 0.17f)), in_tip = v3sub(tip, v3scale(d, 0.13f));
+                for (int e = -1; e <= 1; e += 2) {
+                    v3 w = v3add(v3sub(tip, v3scale(d, 0.24f)), v3scale(s, 0.27f * (float)e)), wi = v3sub(w, v3scale(d, 0.13f));
+                    if (e > 0) mesh_quad(&g_trans, tip, in_tip, wi, w, v3m(0, 1, 0), &mt, 0, 0, 1, 1);
+                    else mesh_quad(&g_trans, tip, w, wi, in_tip, v3m(0, 1, 0), &mt, 0, 0, 1, 1);
+                }
+            }
+        }
+        if (gd < 30.0f) {
+            float y = 2.05f + 0.10f * sinf((float)time * 2.6f);
+            v3 c = v3m((float)in->guide_x, y, (float)in->guide_y);
+            Mat mt = matg(MAT_METAL, RGBA8(255, 206, 92, 255), 0.55f);
+            mesh_prism(&g_dyn, v3add(c, v3m(0, 0.34f, 0)), 0.15f, 0.0f, 0.34f, 4, m3mul(m3roty((float)time * 1.4f), m3rotx(MX_PI)), &mt, true);
+            mesh_prism(&g_dyn, v3add(c, v3m(0, 0.34f, 0)), 0.15f, 0.0f, 0.13f, 4, m3roty(-(float)time * 1.4f), &mt, true);
+            Mat gl = matg(MAT_GLOW, RGBA8(150, 100, 30, 255), 1.0f);
+            mesh_billboard(&g_add, v3add(c, v3m(0, 0.2f, 0)), 0.55f, g_cam_right, g_cam_up, 0, &gl);
+        }
+    }
+
     /*--- path & hover markers ---*/
     for (int i = 0; i < in->path_len; i++) {
         float x = (float)in->path[i * 2], z = (float)in->path[i * 2 + 1];
@@ -804,7 +834,7 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
     } else {
         /*deeper floors are darker and colder*/
         float depth = clampf((float)snap->my_floor / 100.0f, 0, 1);
-        amb[0] = 0.50f - depth * 0.10f; amb[1] = 0.49f - depth * 0.09f; amb[2] = 0.60f - depth * 0.06f;
+        amb[0] = 0.64f - depth * 0.18f; amb[1] = 0.63f - depth * 0.17f; amb[2] = 0.74f - depth * 0.16f;
     }
     if (in->title_mode) { amb[0] = 0.40f; amb[1] = 0.40f; amb[2] = 0.52f; }
     if (in->title_mode && g_gallery) { amb[0] = 0.85f; amb[1] = 0.82f; amb[2] = 0.8f; }

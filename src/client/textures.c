@@ -393,8 +393,8 @@ static void gen_obsidian(int L) {
         uint32_t id;
         voronoi(u + (fbm(u, v, 4, 2, 150u) - 0.5f) * 0.1f, v, 4, 151u, &f1, &f2, &id);
         float n = fbm(u, v, 6, 4, 152u), facet = hash1f(id);
-        rgba c = mixc(C(0.05f, 0.03f, 0.08f), C(0.20f, 0.13f, 0.30f), facet * 0.6f + n * 0.4f);
-        c = mixc(c, C(0.46f, 0.34f, 0.62f), smoothstepf(0.10f, 0.02f, f2 - f1) * 0.5f);
+        rgba c = mixc(C(0.13f, 0.10f, 0.19f), C(0.27f, 0.23f, 0.36f), facet * 0.6f + n * 0.4f);
+        c = mixc(c, C(0.48f, 0.42f, 0.60f), smoothstepf(0.10f, 0.02f, f2 - f1) * 0.5f);
         puth(L, x, y, c, 0.3f + 0.5f * facet + 0.2f * clampf((f2 - f1) * 2.0f, 0, 1), 0.20f + 0.3f * n);
     }
 }

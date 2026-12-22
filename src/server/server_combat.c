@@ -623,8 +623,8 @@ static int npc_blow(NPC *n, Client *c, bool is_crit) {
         send_text_to_client(c->sock, "[COMBAT] You resist (DC %d): you are not %s.", dc,
                             condition_to_name(cond));
     } else if (player_add_condition(c, cond, rounds, 0)) {
-        send_text_to_client(c->sock, "[STATE] %s's blow leaves you %s for %d rounds!", npc_name(n),
-                            condition_to_name(cond), rounds);
+        send_text_to_client(c->sock, "[STATE] %s's blow leaves you %s for %s!", npc_name(n),
+                            condition_to_name(cond), BEATS_TEXT(rounds));
     }
     return d;
 }

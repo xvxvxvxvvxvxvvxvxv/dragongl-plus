@@ -26,6 +26,7 @@
  * bleeding, tile events and traps.
  */
 
+#include "server_conn.h"
 #include "server_plus.h"
 #include "server_move.h"
 #include "item_effects.h"
@@ -154,12 +155,17 @@ static bool bump_into(Client *c, Floor *fl, int ent_id, int nx, int ny, Client *
     NPC *n = npc_by_entity_id(game, ent_id);
     if (n) {
         if (n->archetype == ARCH_MERCHANT) {
+            if (conn_sock_is_plus(c->sock)) { /*DragonGL+: the shop window*/
+                send_text_to_client(c->sock, "[%s] Welcome!",
+                                    npc_shop_any(&game->pools, n)->shop_name);
+                plus_open_shop(game, c, n);
+                return true;
+            }
             send_text_to_client(c->sock,
                                 "[%s] Welcome! Use 'buy <n>', 'sell <n>', 'haggle "
                                 "buy <n>', 'identify' or 'cure'.",
                                 npc_shop_any(&game->pools, n)->shop_name);
             print_merchant_inventory(c, npc_shop_any(&game->pools, n));
-            plus_open_shop(game, c, n); /*DragonGL+: the shop window*/
             return true;
         }
         if (is_loot(n)) {

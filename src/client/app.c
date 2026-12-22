@@ -22,6 +22,7 @@
  * hotkeys) and the per-frame scene/UI/render pipeline.*/
 
 #include "app.h"
+#include "guide.h"
 #include "assets.h"
 #include "classes.h"
 #include "audio.h"
@@ -396,6 +397,22 @@ bool app_travel_to(int tx, int ty) {
     return true;
 }
 
+void app_walk_to(int tx, int ty) {
+    int id = 0;
+    for (int i = 0; i < CLIENT_MAX_ENTITIES; i++) {
+        const Entity *e = &g_app.snap->entities[i];
+        if (e->active && e->x == tx && e->y == ty && !e->is_tombstone && e->id != g_app.snap->my_entity_id) id = e->id;
+    }
+    g_app.traveling = false;
+    g_app.path_target_id = 0;
+    if (!plan_path(tx, ty, id != 0) && !plan_path(tx, ty, true)) {
+        ui_toast("No way through from here.", COL_TEXT_DIM);
+        return;
+    }
+    g_app.path_target_id = id;
+    if (id) g_app.target_id = id;
+}
+
 static void cancel_auto(void) {
     g_app.path_len = 0;
     g_app.path_target_id = 0;
@@ -598,6 +615,7 @@ static void game_controls(void) {
     if (key_hit(GLFW_KEY_H) || key_hit(GLFW_KEY_F1)) hud_toggle(WIN_HELP);
     if (key_hit(GLFW_KEY_F)) hud_do_context_action();
     if (key_hit(GLFW_KEY_G)) app_send("get");
+    if (key_hit(GLFW_KEY_V)) guide_go();
     if (key_hit(GLFW_KEY_R)) app_send("rest");
     if (key_hit(GLFW_KEY_L)) app_send("look");
     if (key_hit(GLFW_KEY_T)) app_send("search");
@@ -754,6 +772,7 @@ void app_run(void) {
         si.path = g_app.path + g_app.path_pos * 2;
         si.path_len = g_app.path_len > g_app.path_pos ? g_app.path_len - g_app.path_pos : 0;
         if (si.path_len > 48) si.path_len = 48; /*long travels: show the next stretch only*/
+        si.guide = in_game && guide_target(&si.guide_x, &si.guide_y);
         si.weapon_name = g_weapon_name;
         si.race_id = g_race_id;
         si.class_id = g_class_id;

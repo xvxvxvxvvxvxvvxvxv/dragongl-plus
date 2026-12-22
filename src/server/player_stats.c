@@ -170,11 +170,10 @@ void get_full_item_name(const ItemInstance *inst, char *buf, size_t max_len) {
                inst->ac_bonus != 0) {
         snprintf(suffix, sizeof(suffix), " [+%d]", inst->ac_bonus);
     } else if (tmpl->category == ITEM_LIGHT_SOURCE) {
-        snprintf(suffix, sizeof(suffix), " (%d/%d light turns)", inst->durability,
-                 tmpl->max_durability > 0 ? tmpl->max_durability : 100);
+        snprintf(suffix, sizeof(suffix), " (light for %s)", BEATS_TEXT(inst->durability));
     } else if (tmpl->category == ITEM_FUEL) {
-        snprintf(suffix, sizeof(suffix), " (%d light turns)",
-                 tmpl->duration_turns > 0 ? tmpl->duration_turns : 300);
+        snprintf(suffix, sizeof(suffix), " (light for %s)",
+                 BEATS_TEXT(tmpl->duration_turns > 0 ? tmpl->duration_turns : 300));
     } else if (tmpl->worn.resist_random && inst->current_charges >= 1 &&
                inst->current_charges <= MAX_DAMAGE_TYPES) {
         snprintf(suffix, sizeof(suffix), " (%s)",
@@ -213,11 +212,41 @@ float get_current_weight(Client *c) {
     return w;
 }
 
+/*DragonGL+: nobody takes up a trade they have no gift for. Of the six
+ * rolls (STR DEX CON INT WIS CHA) the best goes to the ability the class
+ * lives by, the second best to Constitution.*/
+void gift_scores(int roll[6], ClassType cls) {
+    static const uint8_t k_key[CLASS_COUNT] = {
+        [CLASS_BARBARIAN] = 0, [CLASS_BARD] = 5,    [CLASS_CLERIC] = 4,   [CLASS_DRUID] = 4,
+        [CLASS_FIGHTER] = 0,   [CLASS_MONK] = 1,    [CLASS_PALADIN] = 0,  [CLASS_RANGER] = 1,
+        [CLASS_ROGUE] = 1,     [CLASS_SORCERER] = 5, [CLASS_WARLOCK] = 5, [CLASS_WIZARD] = 3,
+    };
+    const int want[2] = {k_key[cls], 2};
+    for (int w = 0; w < 2; w++) {
+        int best = want[w];
+        for (int i = 0; i < 6; i++) {
+            if (roll[i] > roll[best] && !(w == 1 && i == want[0])) {
+                best = i;
+            }
+        }
+        int t = roll[want[w]];
+        roll[want[w]] = roll[best];
+        roll[best] = t;
+    }
+}
+
+/*What a character carries without slowing down, in kg. DragonGL+: 25 kg on
+ * top of the 5 per point of strength, so that nobody starts out bent under
+ * the armor of the class.*/
+float get_carry_limit(const Client *c) {
+    return 25.0f + (float)c->str * 5.0f;
+}
+
 /*Seconds between two steps: 0.2, more under a heavy load; haste (boots or
  * potion of speed) halves it.*/
 float get_movement_cooldown(Client *c) {
     float w = get_current_weight(c);
-    float limit = (float)c->str * 5.0f;
+    float limit = get_carry_limit(c);
     float cd = 0.2f;
     if (w > limit * 2.0f) {
         cd = 1.0f;
@@ -621,6 +650,9 @@ void give_starting_gear(Client *c) {
         give_item_by_name(c, "Dagger");
         break;
     }
+    /*DragonGL+: two potions at hand for the first fights.*/
+    give_belt_by_name(c, "Potion of Healing");
+    give_belt_by_name(c, "Potion of Healing");
 
     /*-------------------------------------------------------
    * Grimoire initialization: assign cantrips (level 0)

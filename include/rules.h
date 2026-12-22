@@ -20,6 +20,7 @@
 #ifndef RULES_H
 #define RULES_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -190,5 +191,9 @@ bool rules_roll_attack_detailed(int bonus, int ac, bool advantage, bool disadvan
                                 int *out_roll);
 bool rules_roll_save(int modifier, int dc, bool advantage, bool disadvantage, int *out_roll);
 int rules_calculate_damage(int raw_damage, DamageModifier dmg_mod);
+
+/*DragonGL+: a time span in words ("0.8 seconds", "12 seconds", "26 minutes"),
+ * for the messages of the server. Returns buf.*/
+const char *duration_text(char *buf, size_t cap, long long ms);
 
 #endif // RULES_H

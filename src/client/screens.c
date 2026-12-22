@@ -119,6 +119,15 @@ static bool dev_view(FrameSnapshot *s) {
     return true;
 }
 
+/*Open ground around the hero of the creation screen.*/
+static void clear_stage(FrameSnapshot *s) {
+    for (int y = g_prev_y - 3; y <= g_prev_y + 5; y++)
+        for (int x = g_prev_x - 3; x <= g_prev_x + 3; x++) {
+            TileType t = s->map[y][x];
+            if (!voxel_is_ground(t)) s->map[y][x] = VOXEL_GRASS;
+        }
+}
+
 void screens_title_snapshot_init(void) {
     /*Demo floor for the menu background: a crystal/mushroom-rich floor
      * of the real generator, without the printouts.*/
@@ -137,7 +146,7 @@ void screens_title_snapshot_init(void) {
             for (int dy = -8; dy <= 8; dy++)
                 for (int dx = -8; dx <= 8; dx++) {
                     TileType t = s->map[y + dy][x + dx];
-                    bool sol = t == VOXEL_WALL || t == VOXEL_ROCK || t == VOXEL_OBSIDIAN || t == VOXEL_GOLD_VEIN;
+                    bool sol = !voxel_passable(t);
                     if (sol) {
                         solid++;
                         if (dx * dx + dy * dy <= 9) near_solid++;
@@ -167,12 +176,13 @@ void screens_title_snapshot_init(void) {
             for (int dy = -6; dy <= 6 && open; dy++)
                 for (int dx = -6; dx <= 6 && open; dx++) {
                     TileType t = s->map[y + dy][x + dx];
-                    if (t == VOXEL_WALL || t == VOXEL_ROCK || t == VOXEL_OBSIDIAN || t == VOXEL_GOLD_VEIN ||
+                    if (!voxel_passable(t) ||
                         t == VOXEL_WATER || t == VOXEL_LAVA || t >= VOXEL_CRYSTAL_BLUE)
                         open = false;
                 }
             if (open) { bestd = d; g_prev_x = x; g_prev_y = y; }
         }
+    clear_stage(s);
     s->my_entity_id = -1;
     /*Developer aid: DRAGONGL_GALLERY=<page> lines up 5 playable races
      * per page (page 0 = races 0-4, ...) in front of the menu camera,
@@ -278,7 +288,7 @@ static void draw_title(void) {
     ui_shadow(W * 0.5f - 420, H * 0.10f + 10, 840, 150, 60, 70, 0.85f);
     title_logo(W * 0.5f, H * 0.10f, a);
     float x = 120, y = H * 0.40f, w = 520;
-    if (menu_button("Play Solo", "Your own private world - start right now", x, y, w, ICON_SWORD)) {
+    if (menu_button("Play Solo", "Start here: a world of your own, no account needed", x, y, w, ICON_SWORD)) {
         app_set_screen(SCR_SOLO);
     }
     y += 76;
@@ -369,8 +379,8 @@ static void draw_solo(void) {
     }
     float cy = y + 60;
     ui_text_wrap(FONT_BODY, 17, x + 30, cy, w - 60,
-                 "A private server runs on this computer: your world and your heroes are saved in your user profile. "
-                 "No password, no network setup.", COL_TEXT_DIM, 22);
+                 "The game runs on this computer and saves by itself. Pick a hero to go on, or make a new one: "
+                 "give it a name and press Enter.", COL_TEXT_DIM, 22);
     cy += 70;
     ui_header("Your heroes", x + 30, cy, w - 60);
     cy += 34;
@@ -402,6 +412,12 @@ static void draw_solo(void) {
     ui_header("New hero", x + 30, cy, w - 60);
     cy += 36;
     static char newname[17];
+    static bool named;
+    if (!named) { /*a name to start with: Enter is enough*/
+        static const char *const N[] = {"Rowan", "Ember", "Ash", "Wren", "Robin", "Sage", "Quinn", "Lark", "Flint", "Juniper"};
+        snprintf(newname, sizeof(newname), "%s", N[(unsigned)(glfwGetTime() * 1e6) % 10u]);
+        named = true;
+    }
     if (g_app.screen_frames <= 2) ui_focus("solo_name"); /*type right away*/
     ui_text(FONT_BODY, 16, x + 30, cy + 20, "Name", COL_TEXT_DIM, ALIGN_MIDDLE);
     bool enter = ui_text_field("solo_name", x + 110, cy, w - 140, 40, newname, sizeof(newname), 0, "letters, digits, _ (max 16)");
@@ -513,7 +529,110 @@ static void bonus_line(char *out, size_t cap, int s, int d, int c, int i, int w,
     if (!out[0]) snprintf(out, cap, "flexible");
 }
 
+static bool c_all; /*every choice, instead of the simple page*/
+
+static void begin_hero(void) {
+    audio_sfx(SFX_CLICK, 0.7f, 0);
+    LoginInfo li = g_app.login;
+    li.is_new = true;
+    li.race_id = c_race;
+    li.subrace_id = c_sub;
+    li.class_id = c_class;
+    li.alignment = c_align;
+    li.sex = c_sex;
+    app_start_session(&li, g_app.create_from_solo);
+}
+
+static void pips(float x, float y, int n, uint32_t col) {
+    for (int i = 0; i < 5; i++) ui_circle(x + 6 + (float)i * 17, y, 5.5f, i < n ? col : UIC(64, 56, 60, 255));
+}
+
+/*Six ways to play in plain words, five looks, a name: enough to start.*/
+static void draw_create_simple(void) {
+    float W = ui_width(), H = ui_height();
+    ui_text_shadow(FONT_TITLE, 40, W * 0.5f, 26, "Who Will You Be?", COL_GOLD, ALIGN_CENTER);
+    static const struct {
+        int cls, icon;
+        const char *how, *text;
+        int ease, health, damage;
+    } K[6] = {
+        {CLASS_FIGHTER, ICON_SWORD, "Sword and armor", "Strong, well protected and simple to play. The best choice for a first adventure.", 5, 4, 4},
+        {CLASS_BARBARIAN, ICON_AXE, "Big axe, no fear", "The healthiest of all. Runs in and hits very hard.", 5, 5, 5},
+        {CLASS_PALADIN, ICON_SHIELD, "Shield and holy magic", "A knight who takes many blows and can heal.", 4, 4, 3},
+        {CLASS_CLERIC, ICON_SUN, "Healing and light", "Heals wounds, fights with a mace, burns the undead.", 3, 3, 3},
+        {CLASS_RANGER, ICON_BOW, "Bow from afar", "Shoots monsters before they come close. Needs arrows.", 3, 4, 3},
+        {CLASS_WIZARD, ICON_STAFF, "Powerful spells", "Fire, ice and lightning, but one blow hurts a lot. For the patient.", 2, 1, 5},
+    };
+    float cw = 420, ch = 118, gap = 12;
+    /*left: how to fight*/
+    float x = 40, y = 100;
+    ui_text(FONT_TITLE, 20, x, y - 6, "How do you like to fight?", COL_TEXT, ALIGN_LEFT);
+    y += 30;
+    for (int i = 0; i < 6; i++) {
+        float by = y + (float)i * (ch + gap);
+        bool sel = c_class == K[i].cls, hov = ui_hover(x, by, cw, ch);
+        ui_rrect_grad(x, by, cw, ch, 10, sel ? UIC(116, 84, 38, 240) : hov ? UIC(62, 52, 48, 236) : UIC(30, 26, 36, 230), sel ? UIC(66, 46, 26, 240) : UIC(18, 15, 22, 230));
+        ui_rrect_line(x, by, cw, ch, 10, sel ? 2.0f : 1.2f, sel ? COL_GOLD : UIC(96, 80, 60, 255));
+        ui_icon(K[i].icon, x + 16, by + 24, 60, COL_WHITE);
+        ui_text(FONT_BOLD, 21, x + 94, by + 10, CLASSES[K[i].cls].name, sel ? UIC(255, 226, 150, 255) : COL_GOLD, ALIGN_LEFT);
+        ui_text(FONT_BODY, 16, x + cw - 14, by + 13, K[i].how, COL_TEXT_DIM, ALIGN_RIGHT);
+        ui_text_wrap(FONT_BODY, 16, x + 94, by + 40, cw - 110, K[i].text, COL_TEXT, 20);
+        if (i == 0) {
+            ui_rrect(x + 94, by + ch - 30, 158, 22, 6, UIC(60, 120, 66, 255));
+            ui_text(FONT_BOLD, 14, x + 173, by + ch - 19, "Best for beginners", COL_WHITE, ALIGN_CENTER | ALIGN_MIDDLE);
+        }
+        if (ui_clicked(x, by, cw, ch, 0)) { c_class = K[i].cls; audio_sfx(SFX_CLICK, 0.4f, 0); }
+    }
+    /*right: looks, name, what it means*/
+    float rw = 420, rx = W - rw - 40, ry = 100;
+    ui_text(FONT_TITLE, 20, rx, ry - 6, "What do you look like?", COL_TEXT, ALIGN_LEFT);
+    ry += 30;
+    static const struct { int race; const char *name, *text; } R[6] = {
+        {RACE_HUMAN, "Human", "Good at everything."},          {RACE_ELF, "Elf", "Quick, with sharp eyes."},
+        {RACE_DWARF, "Dwarf", "Small, very hard to bring down."}, {RACE_HALFLING, "Halfling", "Tiny, nimble and lucky."},
+        {RACE_ORC, "Orc", "Big and strong."},                    {RACE_DRAGONBORN, "Dragon-kin", "Strong, with scales."}};
+    int cur = -1;
+    for (int i = 0; i < 6; i++) {
+        float bw = (rw - 2 * gap) / 3, bx = rx + (float)(i % 3) * (bw + gap), by = ry + (float)(i / 3) * 54;
+        if (ui_button(R[i].name, bx, by, bw, 44, c_race == R[i].race ? BTN_TAB_ACTIVE : BTN_TAB)) { c_race = R[i].race; c_sub = -1; }
+        if (c_race == R[i].race) cur = i;
+    }
+    ry += 112;
+    ui_text(FONT_BODY, 17, rx, ry, cur >= 0 ? R[cur].text : RACES[c_race].name, COL_TEXT_DIM, ALIGN_LEFT);
+    ry += 48;
+    ui_text(FONT_TITLE, 20, rx, ry, "Your name", COL_TEXT, ALIGN_LEFT);
+    ry += 34;
+    ui_text_field("c_name", rx, ry, rw, 44, g_app.login.user, 17, 0, "hero name");
+    ry += 76;
+    ui_panel(rx, ry, rw, 176);
+    int k = -1;
+    for (int i = 0; i < 6; i++) if (K[i].cls == c_class) k = i;
+    ui_text(FONT_TITLE, 20, rx + 20, ry + 14, CLASSES[c_class].name, COL_GOLD, ALIGN_LEFT);
+    if (k >= 0) {
+        static const char *const L[3] = {"Easy to play", "Health", "Damage"};
+        int v[3] = {K[k].ease, K[k].health, K[k].damage};
+        uint32_t c[3] = {COL_GREEN, COL_RED, COL_ORANGE};
+        for (int i = 0; i < 3; i++) {
+            ui_text(FONT_BODY, 18, rx + 20, ry + 64 + (float)i * 34, L[i], COL_TEXT, ALIGN_MIDDLE);
+            pips(rx + rw - 110, ry + 64 + (float)i * 34, v[i], c[i]);
+        }
+    } else
+        ui_text_wrap(FONT_BODY, 17, rx + 20, ry + 50, rw - 40, CLASSES[c_class].description, COL_TEXT_DIM, 22);
+    ry += 196;
+    if (ui_button("More peoples and classes...", rx, ry, rw, 42, BTN_NORMAL)) c_all = true;
+    if (ui_hover(rx, ry, rw, 42)) ui_tooltip("All the choices", "More than thirty peoples and twelve classes, for those who know what they want.");
+    bool ok = g_app.login.user[0] != 0;
+    if (ui_button("Back", W * 0.5f - 250, H - 84, 130, 52, BTN_NORMAL) || ui_input()->keys[UIK_ESCAPE])
+        app_set_screen(g_app.create_from_solo ? SCR_SOLO : SCR_JOIN);
+    if (ui_button("Start the adventure", W * 0.5f - 104, H - 84, 354, 52, BTN_PRIMARY) && ok) begin_hero();
+    if (!ok) ui_text(FONT_BODY, 16, W * 0.5f, H - 106, "Write a name for your hero first.", COL_ORANGE, ALIGN_CENTER);
+}
+
 static void draw_create(void) {
+    if (!c_all) {
+        draw_create_simple();
+        return;
+    }
     float W = ui_width(), H = ui_height();
     ui_text_shadow(FONT_TITLE, 40, W * 0.5f, 26, "Forge Your Hero", COL_GOLD, ALIGN_CENTER);
     /*--- races ---*/
@@ -550,8 +669,9 @@ static void draw_create(void) {
     }
     float dy = gy + 4 * (ch + 6) + 10;
     char buf[256];
-    snprintf(buf, sizeof(buf), "^8%s^0 - hit die d%d, key ability: %s", CLASSES[c_class].name, CLASSES[c_class].hit_die,
-             CLASSES[c_class].primary_ability);
+    int hd = CLASSES[c_class].hit_die;
+    snprintf(buf, sizeof(buf), "^8%s^0 - health: %s, lives by: %s", CLASSES[c_class].name,
+             hd >= 12 ? "very high" : hd >= 10 ? "high" : hd >= 8 ? "medium" : "low", CLASSES[c_class].primary_ability);
     ui_text_rich(FONT_BODY, 16, rx + 20, dy, buf, COL_TEXT, ALIGN_LEFT);
     dy += 26;
     dy += ui_text_wrap(FONT_BODY, 16, rx + 20, dy, rw - 40, CLASSES[c_class].description, COL_TEXT_DIM, 21) + 12;
@@ -613,19 +733,11 @@ static void draw_create(void) {
     ui_text(FONT_BODY, 15, ax, bb + 14, "Name", COL_TEXT_FAINT, ALIGN_LEFT);
     ui_text_field("c_name", ax, bb + 32, 260, 34, g_app.login.user, 17, 0, "hero name");
     if (ui_button("Back", W - 400, bb + 18, 120, 42, BTN_NORMAL) || ui_input()->keys[UIK_ESCAPE])
-        app_set_screen(g_app.create_from_solo ? SCR_SOLO : SCR_JOIN);
+        c_all = false;
     if (ui_button("Begin the Descent", W - 270, bb + 18, 210, 42, BTN_PRIMARY) && g_app.login.user[0]) {
-        audio_sfx(SFX_CLICK, 0.7f, 0);
-        LoginInfo li = g_app.login;
-        li.is_new = true;
-        li.race_id = c_race;
-        li.subrace_id = c_sub;
-        li.class_id = c_class;
-        li.alignment = c_align;
-        li.sex = c_sex;
-        app_start_session(&li, g_app.create_from_solo);
+        begin_hero();
     }
-    ui_text(FONT_BODY, 14, W * 0.5f, bb - 22, "Ability scores are rolled by the server when you enter the world.",
+    ui_text(FONT_BODY, 14, W * 0.5f, bb - 22, "Your abilities are rolled when you enter the world: the best roll goes where your class needs it.",
             COL_TEXT_FAINT, ALIGN_CENTER);
 }
 
@@ -654,7 +766,7 @@ static void draw_connecting(void) {
     const char *stt = session_status_text();
     ui_text_shadow(FONT_TITLE, 22, x + w * 0.5f, y + 136, stt[0] ? stt : "Connecting...", COL_TEXT, ALIGN_CENTER);
     if (g_app.solo)
-        ui_text(FONT_BODY, 15, x + w * 0.5f, y + 172, "The very first launch forges all 100 floors: it can take a little while.",
+        ui_text(FONT_BODY, 15, x + w * 0.5f, y + 172, "Building the world. The first time takes a little longer.",
                 COL_TEXT_FAINT, ALIGN_CENTER);
     if (ui_button("Cancel", x + w * 0.5f - 70, y + h - 56, 140, 40, BTN_NORMAL) || ui_input()->keys[UIK_ESCAPE]) {
         session_stop();

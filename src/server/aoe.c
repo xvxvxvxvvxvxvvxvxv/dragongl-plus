@@ -159,9 +159,8 @@ void aoe_announce(const Client *caster, const SpellTemplate *sp) {
         break;
     case SPELL_TARGET_AOE_CLOUD:
         send_text_to_client(caster->sock,
-                            "[ACTION] %s: a cloud of %s spreads over %d cells and lingers for %d"
-                            " rounds!",
-                            sp->name, what, e->radius, e->rounds);
+                            "[ACTION] %s: a cloud of %s spreads over %d cells and lingers for %s!",
+                            sp->name, what, e->radius, BEATS_TEXT(e->rounds));
         break;
     default:
         send_text_to_client(caster->sock, "[ACTION] %s: %s bursts in a radius of %d cells!",

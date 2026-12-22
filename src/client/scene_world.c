@@ -101,8 +101,9 @@ static bool building_here(int i) {
     return M[b.y][b.x] == VOXEL_ROCK && M[b.y + e][b.x] == VOXEL_ROCK && M[b.y][b.x + e] == VOXEL_ROCK && M[b.y + e][b.x + e] == VOXEL_ROCK;
 }
 
+/*The rule of the server: only walls and rock stop a step.*/
 bool tile_is_block(TileType t) {
-    return t == VOXEL_WALL || t == VOXEL_OBSIDIAN || t == VOXEL_GOLD_VEIN || t == VOXEL_ROCK;
+    return !voxel_passable(t);
 }
 
 bool tile_walkable(TileType t) {
@@ -174,6 +175,7 @@ static int own_material(TileType t) {
     case VOXEL_MUD: return MAT_MUD;
     case VOXEL_MARBLE: return MAT_MARBLE;
     case VOXEL_MUSHROOM_GLOW: return MAT_MOSS;
+    case VOXEL_OBSIDIAN:
     case VOXEL_LAVA: return MAT_OBSIDIAN;
     case VOXEL_WATER: return g_town ? MAT_COBBLE : MAT_SAND;
     default: return -1; /*doors, stairs, traps, crystals: like around them*/
@@ -197,11 +199,11 @@ static int ground_material(int x, int y) {
 
 /*Laid by hand: such floors meet along a clean line.*/
 static bool made_floor(int m) {
-    return m == MAT_FLAGSTONE || m == MAT_PLANK || m == MAT_COBBLE || m == MAT_MARBLE;
+    return m == MAT_FLAGSTONE || m == MAT_PLANK || m == MAT_COBBLE || m == MAT_MARBLE || m == MAT_OBSIDIAN;
 }
 
 /*What the 3x3 tiles around one tile say.*/
-enum { K_BRICK = 0, K_ROCK, K_OBSIDIAN, K_GOLD, NKIND };
+enum { K_BRICK = 0, K_ROCK, NKIND };
 typedef struct {
     int x, y;
     uint8_t solid[9], kind[9], water[9], lava[9];
@@ -225,7 +227,7 @@ static void read_tiles(int x0, int y0) {
             t->tile = v;
             t->lone = free_standing(x, y);
             t->solid = tile_is_block(v) && !t->lone;
-            t->kind = v == VOXEL_ROCK ? K_ROCK : v == VOXEL_OBSIDIAN ? K_OBSIDIAN : v == VOXEL_GOLD_VEIN ? K_GOLD : K_BRICK;
+            t->kind = v == VOXEL_ROCK ? K_ROCK : K_BRICK;
             t->liquid = v == VOXEL_WATER ? 1 : v == VOXEL_LAVA ? 2 : 0;
             t->mat = t->solid ? 255 : (uint8_t)ground_material(x, y);
         }
@@ -484,8 +486,8 @@ static void build_ground(Chunk *ck, const Cell *c) {
 #define LV 8
 static const float BRICK_P[LV][2] = {{0.0f, 0.075f}, {0.15f, 0.075f}, {0.20f, 0.0f}, {0.72f, 0.0f}, {1.26f, 0.0f}, {1.31f, 0.065f}, {1.45f, 0.065f}, {1.50f, 0.01f}};
 static const float ROCK_P[LV][2] = {{-0.03f, 0.13f}, {0.20f, 0.06f}, {0.46f, 0.02f}, {0.80f, -0.01f}, {1.12f, 0.01f}, {1.38f, 0.0f}, {1.58f, -0.06f}, {1.70f, -0.20f}};
-static const int WALL_MAT[NKIND] = {MAT_BRICK, MAT_ROCK, MAT_OBSIDIAN, MAT_GOLD_VEIN};
-static const int TOP_MAT[NKIND] = {MAT_WALL_TOP, MAT_ROCK, MAT_OBSIDIAN, MAT_ROCK};
+static const int WALL_MAT[NKIND] = {MAT_BRICK, MAT_ROCK};
+static const int TOP_MAT[NKIND] = {MAT_WALL_TOP, MAT_ROCK};
 
 typedef struct {
     v3 p[LV], n[LV];
@@ -850,7 +852,7 @@ static void tile_props(Chunk *c, int x, int y, const TileInfo *ti) {
     if (ti->lone) {
         if (t == VOXEL_WALL) prop_column(m, fx, fz, 1.95f, MAT_STAIRS, RGBA8(240, 230, 218, 255), SV_FADE);
         else {
-            int l = t == VOXEL_OBSIDIAN ? MAT_OBSIDIAN : t == VOXEL_GOLD_VEIN ? MAT_GOLD_VEIN : MAT_ROCK;
+            int l = MAT_ROCK;
             Mat mt = matc(l, RGBA8(240, 232, 226, 255));
             mt.uvs = 0.6f;
             float s = 0.52f + 0.10f * hash1f(seed);
@@ -858,16 +860,12 @@ static void tile_props(Chunk *c, int x, int y, const TileInfo *ti) {
             prop_rocks(m, fx + 0.42f, fz + 0.3f, seed, 0.14f, 3, l, RGBA8(230, 222, 215, 255), false);
         }
     }
-    if (ti->solid || ti->lone) {
-        if (t == VOXEL_GOLD_VEIN && (seed & 3u) == 0)
-            for (int d = 0; d < 4; d++)
-                if (open_at(x + DX[d], y + DY[d])) {
-                    add_emit(c, EMIT_SPARKLE, v3m(fx + (float)DX[d] * 0.58f, 0.8f, fz + (float)DY[d] * 0.58f), RGBA8(255, 220, 90, 255), hash2f(y, x) * 10);
-                    break;
-                }
-        return;
-    }
+    if (ti->solid || ti->lone) return;
     switch (t) {
+    case VOXEL_GOLD_VEIN: /*ore breaking through the ground: low enough to walk over*/
+        prop_rocks(m, fx, fz, seed, 0.30f, 5, MAT_GOLD_VEIN, RGBA8(255, 244, 226, 255), false);
+        if (seed & 1u) add_emit(c, EMIT_SPARKLE, v3m(fx, 0.35f, fz), RGBA8(255, 220, 90, 255), hash2f(y, x) * 10);
+        return;
     case VOXEL_STAIRS_DOWN:
     case VOXEL_STAIRS_UP: {
         bool down = t == VOXEL_STAIRS_DOWN;
@@ -876,7 +874,7 @@ static void tile_props(Chunk *c, int x, int y, const TileInfo *ti) {
         for (int d = 0; d < 4; d++) {
             int k = 0;
             for (int i = 1; i <= 3 && open_at(x + DX[d] * i, y + DY[d] * i); i++) k++;
-            if (g_town && d == 2) k += 4; /*in the village it faces the camera*/
+            if (d == 2 && (g_town || k > 0)) k += 4; /*towards the camera*/
             if (k > best) { best = k; dir = d; }
         }
         prop_stairs(m, fx, fz, dir, down);

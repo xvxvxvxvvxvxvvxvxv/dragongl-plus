@@ -25,6 +25,8 @@
  * only removes the need to know and type them.*/
 
 #include "app.h"
+#include "guide.h"
+#include "hud_internal.h"
 #include "audio.h"
 #include "settings.h"
 #include "platform.h"
@@ -183,6 +185,7 @@ static void tip(int id, const char *text) {
 static void handle_event(const ClientEvent *e) {
     FrameSnapshot *s = g_app.snap;
     scene_handle_event(e, s);
+    guide_event(e);
     switch (e->kind) {
     case CEV_SERVER: {
         const MsgGameEvent *g = &e->ev;
@@ -210,14 +213,14 @@ static void handle_event(const ClientEvent *e) {
             audio_sfx(SFX_KILL, 0.8f, pan);
             if (g->dst_id == g_app.target_id) g_app.target_id = 0;
             if (g->dst_id == g_app.path_target_id) g_app.path_target_id = 0;
-            if (me_src) tip(5, "Victory! Defeated foes may drop loot: press G to pick up items on your tile.");
+            if (me_src) tip(5, "Well done! What monsters drop goes into your bag (I). Walk into chests and gold to collect them.");
             break;
         case GEV_LEVEL_UP:
             if (me_src) {
                 audio_sfx(SFX_LEVELUP, 1.0f, 0);
                 g_app.levelup_time = g_app.time;
                 g_app.levelup_level = g->value;
-                tip(6, "You gained stat points! Open your Character sheet (C) to spend them.");
+                tip(6, "You are stronger: open your Character sheet (C) and choose what to improve.");
             }
             break;
         case GEV_PLAYER_DIED:
@@ -251,7 +254,6 @@ static void handle_event(const ClientEvent *e) {
     case CEV_FLOOR_CHANGE:
         audio_sfx(SFX_STAIRS, 0.8f, 0);
         hud_on_floor_change(e->value);
-        if (e->value > 0) tip(3, "Every floor hides ONE staircase down: look for its beam of light in the dark.");
         break;
     case CEV_INV_CHANGED: {
         static int last_count = -1;
@@ -262,7 +264,7 @@ static void handle_event(const ClientEvent *e) {
     case CEV_SHOP_OPEN:
         g_app.windows |= WIN_SHOP | WIN_INVENTORY;
         audio_sfx(SFX_OPEN, 0.6f, 0);
-        tip(4, "Shop open: click Buy, or Sell items from your backpack. Walk away to close it.");
+        tip(4, "Click Buy to buy. Right-click a thing in your bag to sell it or to put a potion on your belt.");
         break;
     case CEV_SHOP_CLOSE:
         g_app.windows &= ~(uint32_t)WIN_SHOP;
@@ -276,7 +278,7 @@ static void handle_event(const ClientEvent *e) {
             client_log_add_color("[SYSTEM] Connected to a Dragon GL server (compatibility mode): inventory, shops and spells work through "
                                  "chat commands (type 'help'); creatures are shown without names.",
                                  UIC(255, 200, 120, 255));
-        tip(0, "Move with WASD (or click the ground). Hold the right mouse button to turn the camera.");
+        guide_begin(e->value != 0);
         break;
     }
     case CEV_TEXT: {
@@ -300,9 +302,7 @@ void hud_handle_events(void) {
         g_app.last_floor_seen = g_app.snap->my_floor;
     }
     /*timed tips*/
-    if (g_app.screen_t > 25) tip(1, "Click a monster to walk up and attack it. Space attacks the nearest enemy.");
-    if (g_app.screen_t > 60) tip(2, "Press I for your inventory, H for the full guide, Enter to chat or type commands.");
-    if (g_stat_points > 0 && g_app.screen_t > 8) tip(7, "You have unspent stat points: open the Character sheet (C).");
+    if (g_stat_points > 0 && g_app.screen_t > 8) tip(7, "You have points to spend: open the Character sheet (C) and make your hero stronger.");
 }
 
 /* ------------------------------------------------------------------ */
@@ -363,7 +363,7 @@ static void item_base_name(const char *shown, char *out, size_t cap) {
 }
 
 /*Takes off an equipped item by its slot name: the name shown in the
- * window ("Torch (95/100 light turns)", "??? (unknown)") is not one that
+ * window ("Torch (light for 20 seconds)", "??? (unknown)") is not one that
  * 'takeoff' finds. Rings have no slot name and go by the item's own name.*/
 static void takeoff_cmd(const InvItem *it, char *out, size_t cap) {
     static const char *slot[] = {"head", "neck", "body", "back", "hand_r", "hand_l", "hands", "arm_r", "arm_l", "feet"};
@@ -649,14 +649,44 @@ static void hotbar_path(char *out, size_t cap) {
     snprintf(out, cap, "%s/hotbar_%s.txt", dir, g_my_name);
 }
 
+static bool g_hotbar_empty;
+static void hotbar_save(void);
+
+/*A new hero finds the first spells ready to cast: those that hit or heal
+ * first, the simplest before the others.*/
+static void hotbar_fill(void) {
+    static MsgSpellbook book;
+    pthread_mutex_lock(&g_state_mutex);
+    book = g_spellbook;
+    pthread_mutex_unlock(&g_state_mutex);
+    if (book.count <= 0) return;
+    g_hotbar_empty = false;
+    int n = 0;
+    for (int pass = 0; pass < 4; pass++)
+        for (int i = 0; i < book.count && i < BOOK_MAX_SPELLS && n < HOTBAR_SPELLS; i++) {
+            const SpellEntry *e = &book.spells[i];
+            bool useful = e->effect_type <= 1 /*damage, healing*/;
+            if (e->level != (pass & 1) || useful != (pass < 2)) continue;
+            snprintf(g_app.spell_hotbar[n++], sizeof(g_app.spell_hotbar[0]), "%s", e->name);
+        }
+    hotbar_save();
+}
+
 static void hotbar_load(void) {
-    if (strcmp(g_hotbar_owner, g_my_name) == 0) return;
+    if (strcmp(g_hotbar_owner, g_my_name) == 0) {
+        if (g_hotbar_empty) hotbar_fill();
+        return;
+    }
+    g_hotbar_empty = false;
     snprintf(g_hotbar_owner, sizeof(g_hotbar_owner), "%s", g_my_name);
     memset(g_app.spell_hotbar, 0, sizeof(g_app.spell_hotbar));
     char p[1000];
     hotbar_path(p, sizeof(p));
     FILE *f = fopen(p, "r");
-    if (!f) return;
+    if (!f) {
+        g_hotbar_empty = true; /*filled when the spellbook arrives*/
+        return;
+    }
     char line[64];
     for (int i = 0; i < HOTBAR_SPELLS && fgets(line, sizeof(line), f); i++) {
         line[strcspn(line, "\r\n")] = '\0';
@@ -778,6 +808,23 @@ static void draw_spells(float x, float y) {
     ui_scroll_end();
 }
 
+/*The order of the shop window: what heals first, then from the cheapest.*/
+static const MsgShop *g_sort_shop;
+
+static int shop_rank(const ShopItem *s) {
+    if (s->stock <= 0) return 2;
+    return strcasestr(s->name, "healing") || strcasestr(s->name, "cure") ? 0 : 1;
+}
+
+static int shop_cmp(const void *pa, const void *pb) {
+    int a = *(const int *)pa, b = *(const int *)pb;
+    const ShopItem *x = &g_sort_shop->items[a], *y = &g_sort_shop->items[b];
+    int d = shop_rank(x) - shop_rank(y);
+    if (d) return d;
+    if (x->cost != y->cost) return x->cost < y->cost ? -1 : 1;
+    return a - b;
+}
+
 static void draw_shop(float x, float y) {
     float w = 640, h = 640;
     pthread_mutex_lock(&g_state_mutex);
@@ -791,16 +838,22 @@ static void draw_shop(float x, float y) {
         g_app.windows &= ~(uint32_t)WIN_SHOP;
         return;
     }
+    if (shop.count > SHOP_MAX_ITEMS) shop.count = SHOP_MAX_ITEMS;
+    int order[SHOP_MAX_ITEMS];
+    for (int i = 0; i < shop.count; i++) order[i] = i;
+    g_sort_shop = &shop;
+    qsort(order, (size_t)(shop.count > 0 ? shop.count : 0), sizeof(order[0]), shop_cmp);
     char buf[96];
     float cx = x + 22, cy = y + 56;
-    snprintf(buf, sizeof(buf), "Your gold: ^8%llu^0     Right-click your items to sell them", (unsigned long long)g_my_gold);
+    snprintf(buf, sizeof(buf), "Your gold: ^8%llu^0     Right-click a thing in your bag to sell it", (unsigned long long)g_my_gold);
     ui_text_rich(FONT_BODY, 15, cx, cy, buf, COL_TEXT_DIM, ALIGN_LEFT);
     cy += 30;
     float rowh = 52;
     float off = ui_scroll_begin("shop", cx, cy, w - 44, h - (cy - y) - 18, (float)shop.count * rowh);
-    for (int i = 0; i < shop.count; i++) {
+    for (int row = 0; row < shop.count; row++) {
+        int i = order[row]; /*the number the server knows it by*/
         ShopItem *s = &shop.items[i];
-        float ry = cy + off + (float)i * rowh;
+        float ry = cy + off + (float)row * rowh;
         bool hov = ui_hover(cx, ry, w - 56, rowh - 4);
         ui_rrect(cx, ry, w - 56, rowh - 4, 5, hov ? UIC(70, 56, 40, 200) : UIC(30, 26, 34, 180));
         InvItem fake;
@@ -809,10 +862,12 @@ static void draw_shop(float x, float y) {
         fake.category = s->category;
         ui_icon(item_icon(&fake), cx + 6, ry + 6, 36, COL_WHITE);
         ui_text(FONT_BOLD, 16, cx + 50, ry + 6, s->name, COL_TEXT, ALIGN_LEFT);
-        snprintf(buf, sizeof(buf), "%s - %s - stock %d", s->type, s->stats, s->stock);
+        const char *type = strncmp(s->type, "Consum", 6) == 0 ? "Used once" : s->type;
+        bool stats = s->stats[0] && s->stats[0] != '-';
+        snprintf(buf, sizeof(buf), "%s%s%s   -   %d left", type, stats ? "   -   " : "", stats ? s->stats : "", s->stock);
         ui_text(FONT_BODY, 13, cx + 50, ry + 27, buf, COL_TEXT_FAINT, ALIGN_LEFT);
         bool afford = (uint64_t)s->cost <= g_my_gold && s->stock > 0;
-        snprintf(buf, sizeof(buf), "%u gp", s->cost);
+        snprintf(buf, sizeof(buf), "%u gold", s->cost);
         ui_text(FONT_BOLD, 16, cx + w - 250, ry + rowh * 0.5f - 2, buf, afford ? COL_GOLD : COL_RED, ALIGN_RIGHT | ALIGN_MIDDLE);
         if (ui_button("Buy", cx + w - 236, ry + 9, 64, 30, afford ? BTN_PRIMARY : BTN_NORMAL)) {
             if (afford) app_send("buy %d", i + 1);
@@ -820,7 +875,7 @@ static void draw_shop(float x, float y) {
         }
         if (ui_button("Haggle", cx + w - 166, ry + 9, 74, 30, BTN_NORMAL)) app_send("haggle buy %d", i + 1);
         if (ui_button("?", cx + w - 86, ry + 9, 30, 30, BTN_NORMAL)) app_send("browse %d", i + 1);
-        if (hov && ui_input()->mx < cx + w - 250) ui_tooltip(s->name, "Buy it, try to haggle (Charisma) or read its details (?).");
+        if (hov && ui_input()->mx < cx + w - 250) ui_tooltip(s->name, "Buy it, haggle for a better price, or press ? to read what it does.");
     }
     ui_scroll_end();
 }
@@ -1011,54 +1066,70 @@ int hud_help_tabs(const char ***names) {
 
 static const char *HELP_TEXT[] = {
     /*Basics*/
-    "^8Your goal^0\n"
-    "Beneath the village lies the Dragon's Maw: 100 floors, each deeper and deadlier than the last. "
-    "Every 10th floor is sealed by a ^8Guardian^0: defeat it to open the stairs. Wandering merchants trade on every 5th floor.\n\n"
-    "^8Finding the way^0\n"
-    "Each floor has ONE staircase down. Look for the ^3golden beam of light^0 rising from it in the darkness, and for the "
-    "golden rune circle on the ground. Walk onto the stairs to descend; the cyan circle leads back up.\n\n"
-    "^8Staying alive^0\n"
-    "Your torch shows a limited radius: what you have seen stays on the map (M). When your health is low, use a potion "
-    "(belt keys 1-4), ^8pray^0 (F when hurt) or climb back to the village: the ^8sacred fountain^0 heals you fully and the "
-    "^8crystal statues^0 restore spells and cure hunger and exhaustion.\n\n"
-    "^8Death^0\n"
-    "If you fall, you wake up in the village without your equipment: a tombstone marks the spot where you died. "
-    "Go back and retrieve your belongings!",
+    "^8In one minute^0\n"
+    "You explore a dungeon of 100 floors under the village. Every floor has one staircase down. Fight, collect gold and "
+    "equipment, grow stronger, and go as deep as you can.\n\n"
+    "^81.  Walk^0  with ^8W A S D^0, or click on the ground. Hold the right mouse button to turn the view.\n"
+    "^82.  Fight^0  by clicking a monster. You walk up to it and keep attacking until one of you falls.\n"
+    "^83.  Heal^0  with the potions on your belt: keys ^81 2 3 4^0.\n"
+    "^84.  Go deeper^0  by walking onto the stairs. A ^3beam of golden light^0 shows where they are.\n"
+    "^85.  Come back^0  to the village when your bag is full or you are badly hurt: a blue circle marks the stairs up. "
+    "The fountain there heals you for free, and the shops buy what you found.\n\n"
+    "^8Follow the arrow^0\n"
+    "The golden arrow at your feet points where to go next, and the box on the right says why. Press ^8V^0 to walk there by yourself.\n\n"
+    "^8If you fall^0\n"
+    "You wake up in the village. Your equipment stays where you fell, under a tombstone: go back and pick it up.\n\n"
+    "^8One key to remember^0\n"
+    "^8F^0 does what the box at the bottom says: talk, trade, open, drink, take the stairs.",
     /*Controls*/
-    "^8Movement^0  W A S D or arrow keys (relative to the camera), numpad for diagonals, or ^8click on the ground^0.\n"
-    "^8Camera^0  hold the right mouse button and drag to orbit, mouse wheel to zoom, Q / E to turn by 45 degrees, Home to reset.\n"
-    "^8Attack^0  click a monster (you walk up to it and keep attacking), or Space for the nearest enemy, Tab to cycle targets.\n"
-    "^8Interact^0  F: talk to merchants, drink from the fountain, meditate, disarm traps (the prompt above the hotbar tells you what F does).\n"
-    "^8Items^0  G pick up, 1-4 use the quick belt, I inventory (left-click to use/equip, right-click for more).\n"
-    "^8Magic^0  K spellbook, 5-0 hotbar spells.\n"
-    "^8Windows^0  C character, M map, H or F1 this guide, Esc menu. Drag a window by its title bar to move it; double-click the title to put it back.\n"
-    "^8Other^0  R rest, L look around, T search for traps, N toggle all name plates, Enter chat/commands, F12 screenshot.",
+    "^8Moving^0\n"
+    "W A S D or arrows  walk          Click the ground  walk there          V  follow the golden arrow\n"
+    "Hold right mouse button  turn the view          Wheel  zoom          Q E  turn by a step          Home  reset the view\n\n"
+    "^8Fighting^0\n"
+    "Click a monster  attack it          Space  attack the nearest          Tab  choose another target\n"
+    "1 2 3 4  use what is on your belt          5 to 0  cast a spell\n\n"
+    "^8Doing things^0\n"
+    "F  what the box at the bottom says          G  pick up what lies under you          R  rest          T  search for traps\n\n"
+    "^8Windows^0\n"
+    "I  bag          C  character          K  spells          M  map          H  this guide          Esc  menu\n"
+    "Drag a window by its title to move it, double-click the title to put it back.\n\n"
+    "^8Talking^0\n"
+    "Enter  write to other players or type a command          N  show all names          F12  take a picture",
     /*Combat*/
-    "^8How fights work^0\n"
-    "Combat follows tabletop rules: every attack rolls a d20 plus your bonus against the target's Armor Class. "
-    "Natural 20s are ^3critical hits^0 that double the damage dice. Hover a creature to see its level and health.\n\n"
+    "^8Hitting and missing^0\n"
+    "Every attack is a roll of the dice: your skill against the enemy's ^8armor^0. Better weapons and higher Strength or Dexterity "
+    "hit more often and harder. A lucky roll is a ^3critical hit^0: double damage.\n\n"
+    "^8Choosing your fights^0\n"
+    "Point at a monster to see its level and health. If its level is much higher than yours, walk away: monsters lose interest when you get far.\n\n"
     "^8Getting stronger^0\n"
-    "Kills give experience: each level raises your maximum health and gives ^83 stat points^0 to spend in the Character sheet (C). "
-    "Buy better weapons and armor in the village and equip them from the inventory.\n\n"
-    "^8Conditions^0\n"
-    "Poison, burning, bleeding, paralysis and more appear as icons under your health bar: hover them to see what they do. "
-    "The temple can cure poison and curses. Watch your ^8hunger^0: eat rations (use them from the inventory).\n\n"
+    "Every monster you defeat gives experience. When the yellow bar is full you gain a level, more health, and 3 points to spend "
+    "in the Character window (C). Buy better weapons and armor with the gold you find.\n\n"
+    "^8Guardians^0\n"
+    "On every 10th floor a powerful Guardian blocks the stairs. Bring potions.\n\n"
+    "^8When something is wrong^0\n"
+    "Poison, fire, bleeding and other troubles appear under your health bar: point at them to read what they do. "
+    "The temple in the village cures poison and curses. When you are hungry, click some food in your bag.\n\n"
     "^8Traps^0\n"
-    "Hidden traps lurk on many floors. Search (T) reveals adjacent ones, F disarms a revealed trap next to you.",
+    "T looks for hidden traps around you. F disarms one that you have found.",
     /*Village*/
-    "^8The Dragon's Maw Village (floor 0)^0 is a safe haven.\n\n"
-    "^8Merchants^0  walk into a merchant (or press F next to them) to open the shop window. Prices change with stock; "
-    "Charisma helps when you ^8haggle^0.\n"
-    "^8Temples^0  every class has its own temple (shown on the map, M): read your spell books there to learn new spells.\n"
-    "^8Fountain & statues^0  the sacred fountain heals, the crystal monuments restore your spell slots and your strength.\n"
-    "^8The stairs^0  the way down into the Maw starts in the village too: follow the golden beam.",
+    "^8A safe place^0\n"
+    "No monster comes into the village: take your time.\n\n"
+    "^8Shops^0  Walk up to a shopkeeper to trade. Click Buy to buy; right-click a thing in your bag to sell it. "
+    "The Bubbling Cauldron sells potions, the Iron Anvil weapons and armor, the Drunken Dragon food and tools.\n\n"
+    "^8Fountain^0  Heals you completely, for free.\n"
+    "^8Crystals^0  Give you back your spells and your strength.\n"
+    "^8Temples^0  Every class has its own, shown on the map (M). Read your spell books there to learn new spells.\n"
+    "^8Stairs^0  In the middle of the square: the way down.\n\n"
+    "^8Haggle^0  A shopkeeper may lower the price if you ask. Charisma helps.",
     /*Magic*/
-    "^8Learning spells^0\n"
-    "Spell books (and the martial manuals for fighters, barbarians, monks and rogues) are sold in the village. "
-    "Take the book to the temple of your class and choose ^8Read^0 on it in the inventory: you learn the spells your level allows.\n\n"
     "^8Casting^0\n"
-    "Open the Spellbook (K) and press Cast, or bind spells to the hotbar keys 5-0. Each spell spends a slot of its level; "
-    "cantrips are free. Slots refill when you rest in the village or meditate at the crystal statues.",
+    "Choose a target, then press the number of a spell at the bottom of the screen (^85^0 to ^80^0). "
+    "Open the Spellbook (K) to read about your spells and to choose which ones are down there.\n\n"
+    "^8How often^0\n"
+    "The simplest spells are free. Stronger ones use up energy, a little for each level: rest at the crystals of the village to get it back.\n\n"
+    "^8Learning^0\n"
+    "The village sells spell books, and manuals for those who fight without magic. Take one to the temple of your class, "
+    "right-click it in your bag and choose ^8Read^0.",
     /*Commands*/
     "Everything can also be typed: press Enter and write a command. A few useful ones:\n\n"
     "^8look^0  describe surroundings     ^8examine^0  study rock and minerals\n"
@@ -1173,7 +1244,11 @@ void hud_settings_content(float x, float y, float w, float h) {
         cy += 36;
         ui_checkbox("Always show names and health bars (N)", x, cy, &g_settings.show_all_names);
         cy += 36;
-        ui_checkbox("Show tips for new players", x, cy, &g_settings.show_hints);
+        ui_checkbox("Guide, tips and direction arrow", x, cy, &g_settings.show_hints);
+        if (g_app.screen == SCR_GAME && ui_button("Restart the first steps", x + 300, cy - 4, 210, 30, BTN_NORMAL)) {
+            guide_restart();
+            ui_toast("The first steps start again: look at the right side of the screen.", COL_GOLD);
+        }
         cy += 36;
         ui_checkbox("Show the minimap", x, cy, &g_settings.show_minimap);
     }
@@ -1185,11 +1260,11 @@ void hud_settings_content(float x, float y, float w, float h) {
 
 static const struct { int bit; const char *name, *desc; uint32_t col; } STATUSES[] = {
     {0, "Poisoned", "Loses health over time. The temple can cure it ('cure').", UIC(120, 220, 80, 255)},
-    {1, "Blinded", "Attacks at a disadvantage.", UIC(160, 160, 160, 255)},
+    {1, "Blinded", "You miss more often.", UIC(160, 160, 160, 255)},
     {2, "Paralyzed", "Cannot move or act.", UIC(240, 220, 90, 255)},
     {3, "Stunned", "Cannot move or act for a moment.", UIC(240, 200, 120, 255)},
     {4, "Unconscious", "Helpless!", UIC(200, 120, 120, 255)},
-    {5, "Burning", "Fire damage every turn.", UIC(255, 130, 40, 255)},
+    {5, "Burning", "The flames hurt you until they go out.", UIC(255, 130, 40, 255)},
     {6, "Bleeding", "Moving reopens your wounds.", UIC(220, 40, 40, 255)},
     {7, "Petrified", "Turned to stone.", UIC(170, 160, 150, 255)},
     {8, "Cursed", "Bad luck follows you. The temple can lift it ('uncurse').", UIC(170, 90, 220, 255)},
@@ -1224,7 +1299,7 @@ static void draw_portrait(void) {
     snprintf(buf, sizeof(buf), "%s %s", race, cls);
     ui_text(FONT_BODY, 14, x + w - 14, y + 14, buf, COL_TEXT_DIM, ALIGN_RIGHT);
     float bw = w - 124;
-    snprintf(buf, sizeof(buf), "%d / %d", g_my_hp, g_my_max_hp);
+    snprintf(buf, sizeof(buf), "Health  %d / %d", g_my_hp, g_my_max_hp);
     float hpf = (float)g_my_hp / (float)(g_my_max_hp > 0 ? g_my_max_hp : 1);
     static float shown_hp = 1;
     shown_hp = damp(shown_hp, hpf, 3.0f, g_app.dt);
@@ -1237,6 +1312,7 @@ static void draw_portrait(void) {
     ui_bar(tx, y + 66, bw, 9, xpf, UIC(250, 210, 90, 255), UIC(150, 110, 30, 255), NULL);
     if (ui_hover(tx, y + 64, bw, 12)) {
         snprintf(buf, sizeof(buf), "%d / %d experience", g_my_xp, g_my_xp_next);
+        strncat(buf, ". Defeat monsters to fill the bar and gain a level.", sizeof(buf) - strlen(buf) - 1);
         ui_tooltip("Experience", buf);
     }
     /*status chips*/
@@ -1266,7 +1342,7 @@ static void draw_portrait(void) {
         sx += cw + 4;
     }
     if (g_stat_points > 0) {
-        snprintf(buf, sizeof(buf), "+%d stat points (C)", g_stat_points);
+        snprintf(buf, sizeof(buf), "Get stronger: %d point%s to spend (C)", g_stat_points, g_stat_points == 1 ? "" : "s");
         float pulse = 0.6f + 0.4f * sinf((float)g_app.time * 4);
         ui_text_shadow(FONT_BOLD, 14, x + 12, y + 120, buf, ui_alpha(COL_GREEN, pulse), ALIGN_LEFT);
     }
@@ -1320,35 +1396,49 @@ static void draw_minimap(void) {
     ui_rrect(x, y + s + 6, s, 28, 6, UIC(12, 10, 14, 200));
     ui_icon(ICON_COIN, x + 8, y + s + 9, 22, COL_WHITE);
     ui_text(FONT_BOLD, 17, x + 36, y + s + 20, buf, COL_GOLD, ALIGN_MIDDLE);
-    snprintf(buf, sizeof(buf), "AC %d", g_my_ac);
+    snprintf(buf, sizeof(buf), "%d", g_my_ac);
     ui_icon(ICON_SHIELD, x + s - 86, y + s + 9, 22, COL_WHITE);
     ui_text(FONT_BOLD, 17, x + s - 60, y + s + 20, buf, COL_TEXT, ALIGN_MIDDLE);
+    if (ui_hover(x, y + s + 6, s * 0.5f, 28)) ui_tooltip("Gold", "Spend it in the shops of the village.");
+    if (ui_hover(x + s * 0.5f, y + s + 6, s * 0.5f, 28)) ui_tooltip("Armor", "How hard you are to hit: the higher, the more attacks miss you. Armor and shields raise it.");
 }
 
 static void draw_objective(void) {
-    float W = ui_width();
-    float x = W - 258 - 18, y = 18 + 240 + 44, w = 258;
-    char line[160];
-    const char *head = "Objective";
-    int f = g_app.snap->my_floor;
-    if (f == 0 && g_max_floor == 0) snprintf(line, sizeof(line), "Gear up in the village, then find the stairs down (golden beam).");
-    else if (f > 0 && f % 10 == 0 && !(g_bosses_defeated & (1u << (f / 10 - 1))))
-        snprintf(line, sizeof(line), "Defeat the Guardian of floor %d to unseal the stairs.", f);
-    else if (g_status_icons & (1u << 11))
-        snprintf(line, sizeof(line), "You can learn new spells: read your books in your temple (village).");
-    else if (f == 0) snprintf(line, sizeof(line), "Your deepest floor: %d. The stairs down lead back into the Maw.", g_max_floor);
-    else snprintf(line, sizeof(line), "Find the staircase down to floor %d.", f + 1);
-    float h = ui_text_wrap_height(FONT_BODY, 15, w - 24, line, 19) + 34;
-    ui_rrect(x, y, w, h, 8, UIC(12, 10, 14, 170));
-    ui_text(FONT_TITLE, 14, x + 12, y + 7, head, COL_GOLD, ALIGN_LEFT);
-    ui_text_wrap(FONT_BODY, 15, x + 12, y + 26, w - 24, line, COL_TEXT_DIM, 19);
+    float w = 300;
+    guide_draw(ui_width() - w - 18, g_settings.show_minimap ? 18 + 240 + 44 : 18, w);
+}
+
+int hud_potion_slot(void) {
+    for (int i = 0; i < 4; i++) {
+        const InvItem *it = inv_find(INV_BELT, i);
+        if (it && (strcasestr(it->name, "healing") || strcasestr(it->name, "cure"))) return i;
+    }
+    return -1;
+}
+
+/*A spell's icon says what it does.*/
+static int spell_icon(const char *name, uint32_t *tint) {
+    int kind = -1;
+    pthread_mutex_lock(&g_state_mutex);
+    for (int i = 0; i < g_spellbook.count && i < BOOK_MAX_SPELLS; i++)
+        if (strcmp(g_spellbook.spells[i].name, name) == 0) { kind = g_spellbook.spells[i].effect_type; break; }
+    pthread_mutex_unlock(&g_state_mutex);
+    bool blade = g_class_id == CLASS_FIGHTER || g_class_id == CLASS_BARBARIAN || g_class_id == CLASS_ROGUE || g_class_id == CLASS_MONK;
+    *tint = COL_WHITE;
+    switch (kind) {
+    case 0: return blade ? ICON_SWORD : ICON_WAND;
+    case 1: return ICON_HEART;
+    case 2: *tint = UIC(140, 220, 255, 255); return ICON_EYE;
+    case 3: return ICON_SHIELD;
+    default: return ICON_STAR;
+    }
 }
 
 static void draw_hotbar(void) {
     float W = ui_width(), H = ui_height();
     float cs = 58, gap = 6;
     int n = 4 + HOTBAR_SPELLS;
-    float bw = (float)n * (cs + gap) + 30 + 6 * 46;
+    float bw = (float)n * (cs + gap) + 24 + 6 * 48;
     float x = W * 0.5f - bw * 0.5f, y = H - cs - 22;
     ui_block(x - 10, y - 10, bw + 20, cs + 26);
     ui_rrect_grad(x - 10, y - 10, bw + 20, cs + 22, 10, UIC(26, 22, 30, 215), UIC(12, 10, 14, 225));
@@ -1374,31 +1464,40 @@ static void draw_hotbar(void) {
         snprintf(k, sizeof(k), "%d", (5 + i) % 10);
         ui_text_outline(FONT_BOLD, 13, cx + 5, y + 3, k, UIC(150, 180, 255, 255), UIC(0, 0, 0, 220), ALIGN_LEFT);
         if (has) {
-            ui_icon(ICON_STAR, cx + cs * 0.22f, y + cs * 0.14f, cs * 0.56f, COL_WHITE);
-            char abbr[8];
-            snprintf(abbr, sizeof(abbr), "%.6s", g_app.spell_hotbar[i]);
-            ui_text_outline(FONT_BOLD, 11, cx + cs * 0.5f, y + cs - 15, abbr, COL_TEXT, UIC(0, 0, 0, 220), ALIGN_CENTER);
+            uint32_t tint;
+            int ic = spell_icon(g_app.spell_hotbar[i], &tint);
+            ui_icon(ic, cx + cs * 0.24f, y + cs * 0.12f, cs * 0.52f, tint);
+            /*as much of the name as fits, whole words first*/
+            char nm[40];
+            snprintf(nm, sizeof(nm), "%s", g_app.spell_hotbar[i]);
+            while (ui_text_width(FONT_BOLD, 12, nm) > cs - 4 && nm[1]) {
+                char *sp = strrchr(nm, ' ');
+                if (sp) *sp = 0;
+                else nm[strlen(nm) - 1] = 0;
+            }
+            ui_text_outline(FONT_BOLD, 12, cx + cs * 0.5f, y + cs - 16, nm, COL_TEXT, UIC(0, 0, 0, 220), ALIGN_CENTER);
         }
         if (ui_hover(cx, y, cs, cs)) ui_tooltip(has ? g_app.spell_hotbar[i] : "Spell slot", has ? "Click or press the key to cast." : "Assign spells from the Spellbook (K).");
         if (ui_clicked(cx, y, cs, cs, 0)) hud_cast_hotbar(i);
     }
-    /*window buttons*/
-    float bx = sx + (float)HOTBAR_SPELLS * (cs + gap) + 10, bs = 40;
-    struct { int icon; const char *tip; uint32_t win; } B[] = {
-        {ICON_BAG, "Inventory (I)", WIN_INVENTORY}, {ICON_HELM, "Character (C)", WIN_CHARACTER},
-        {ICON_BOOK, "Spellbook (K)", WIN_SPELLS},   {ICON_MAP, "Map (M)", WIN_MAP},
-        {ICON_QUESTION, "Guide (H)", WIN_HELP},    {ICON_GEAR, "Menu (Esc)", WIN_PAUSE},
+    /*window buttons, each with its key*/
+    float bx = sx + (float)HOTBAR_SPELLS * (cs + gap) + 10, bs = 42;
+    static const struct { int icon; const char *tip, *key; uint32_t win; } B[] = {
+        {ICON_BAG, "Bag", "I", WIN_INVENTORY}, {ICON_HELM, "Character", "C", WIN_CHARACTER},
+        {ICON_BOOK, "Spells", "K", WIN_SPELLS}, {ICON_MAP, "Map", "M", WIN_MAP},
+        {ICON_QUESTION, "Guide: how to play", "H", WIN_HELP}, {ICON_GEAR, "Menu", "Esc", WIN_PAUSE},
     };
     for (int i = 0; i < 6; i++) {
-        float cx = bx + (float)(i % 3) * (bs + 6), cy = y - 6 + (float)(i / 3) * (bs - 8 + 6);
-        if (ui_button_icon(B[i].icon, B[i].tip, cx, cy, bs - 8, (g_app.windows & B[i].win) != 0)) hud_toggle(B[i].win);
+        float cx = bx + (float)i * (bs + 6), cy = y - 2;
+        if (ui_button_icon(B[i].icon, B[i].tip, cx, cy, bs, (g_app.windows & B[i].win) != 0)) hud_toggle(B[i].win);
+        ui_text(FONT_BOLD, 13, cx + bs * 0.5f, cy + bs + 3, B[i].key, COL_GOLD, ALIGN_CENTER);
     }
 }
 
 /*--- context action ---*/
 static int g_ctx_kind;
-enum { CA_NONE, CA_MERCHANT, CA_FOUNTAIN, CA_STATUE, CA_TRAP, CA_PRAY, CA_LOOT };
-static int g_ctx_target;
+enum { CA_NONE, CA_MERCHANT, CA_FOUNTAIN, CA_STATUE, CA_TRAP, CA_PRAY, CA_LOOT, CA_STAIRS };
+static int g_ctx_target, g_ctx_dx, g_ctx_dy;
 
 const char *hud_context_action(int *icon) {
     static char label[96];
@@ -1419,6 +1518,19 @@ const char *hud_context_action(int *icon) {
             return label;
         }
     }
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++) {
+            int x = px + dx, y = py + dy;
+            if ((!dx && !dy) || x < 0 || y < 0 || x >= MAP_WIDTH || y >= MAP_HEIGHT) continue;
+            TileType t = s->map[y][x];
+            if (t != VOXEL_STAIRS_DOWN && t != VOXEL_STAIRS_UP) continue;
+            bool down = t == VOXEL_STAIRS_DOWN;
+            int to = s->my_floor + (down ? 1 : -1);
+            if (to == 0) snprintf(label, sizeof(label), "Go back up to the village");
+            else snprintf(label, sizeof(label), "Go %s to floor %d", down ? "down" : "up", to);
+            g_ctx_kind = CA_STAIRS; g_ctx_dx = dx; g_ctx_dy = dy; *icon = ICON_STAIRS;
+            return label;
+        }
     bool water = false, crystal = false, trap = false;
     for (int dy = -3; dy <= 3; dy++)
         for (int dx = -3; dx <= 3; dx++) {
@@ -1430,9 +1542,9 @@ const char *hud_context_action(int *icon) {
             if (t == VOXEL_TRAP && abs(dx) <= 1 && abs(dy) <= 1) trap = true;
         }
     if (trap) { g_ctx_kind = CA_TRAP; *icon = ICON_HAND; return "Disarm the trap"; }
-    if (s->my_floor == 0 && crystal) { g_ctx_kind = CA_STATUE; *icon = ICON_GEM; return "Meditate at the crystal statue"; }
-    if (s->my_floor == 0 && water && s->hp < s->max_hp) { g_ctx_kind = CA_FOUNTAIN; *icon = ICON_HEART; return "Drink from the sacred fountain"; }
-    if (s->my_floor > 0 && s->max_hp > 0 && s->hp * 10 < s->max_hp * 3) { g_ctx_kind = CA_PRAY; *icon = ICON_SUN; return "Pray to the gods for help"; }
+    if (s->my_floor == 0 && crystal) { g_ctx_kind = CA_STATUE; *icon = ICON_GEM; return "Restore your spells at the crystal"; }
+    if (s->my_floor == 0 && water && s->hp < s->max_hp) { g_ctx_kind = CA_FOUNTAIN; *icon = ICON_HEART; return "Drink and heal at the fountain"; }
+    if (s->my_floor > 0 && s->max_hp > 0 && s->hp * 10 < s->max_hp * 3) { g_ctx_kind = CA_PRAY; *icon = ICON_SUN; return "Pray for healing"; }
     return NULL;
 }
 
@@ -1448,6 +1560,7 @@ void hud_do_context_action(void) {
             if (e->active && e->id == g_ctx_target) { client_send_move(e->x - s->my_x, e->y - s->my_y); break; }
         }
         break;
+    case CA_STAIRS: client_send_move(g_ctx_dx, g_ctx_dy); break;
     case CA_FOUNTAIN: app_send("fountain"); audio_sfx(SFX_HEAL, 0.5f, 0); break;
     case CA_STATUE: app_send("statue"); audio_sfx(SFX_SPELL, 0.5f, 0); break;
     case CA_TRAP: app_send("disarm"); break;
@@ -1477,7 +1590,35 @@ static void draw_context_prompt(void) {
 }
 
 /*--- name plates, target frame, floating text ---*/
+/*What each house of the village is for, over its door.*/
+static void draw_signs(void) {
+    const FrameSnapshot *s = g_app.snap;
+    if (s->my_floor != 0 || !g_settings.show_hints) return;
+    static const char *const SHOP[11] = {"Weapons and armor", "Potions", "Food and tools", "Magic items", "Black market", "Curiosities",
+                                         "Blessings", "Reagents", "Spell books", "Prayer books", "Fighting manuals"};
+    static const int TEMPLE[12] = {CLASS_WIZARD, CLASS_PALADIN, CLASS_CLERIC, CLASS_SORCERER, CLASS_WARLOCK, CLASS_BARD,
+                                   CLASS_DRUID, CLASS_RANGER, CLASS_FIGHTER, CLASS_BARBARIAN, CLASS_ROGUE, CLASS_MONK};
+    for (int i = 0; i < city_building_count() && i < 23; i++) {
+        bool own = i >= 11 && TEMPLE[i - 11] == g_class_id;
+        if (i >= 11 && !own) continue;
+        CityBuilding b = city_building(i);
+        float dx = (float)(b.door_x - s->my_x), dy = (float)(b.door_y - s->my_y), d = sqrtf(dx * dx + dy * dy);
+        if (d > 26) continue;
+        if (s->my_x >= b.x && s->my_x < b.x + b.size && s->my_y >= b.y && s->my_y < b.y + b.size) continue;
+        float sx, sy;
+        if (!scene_world_to_screen(v3m((float)b.door_x, 3.1f, (float)b.door_y), &sx, &sy)) continue;
+        char tl[48];
+        if (own) snprintf(tl, sizeof(tl), "%s temple: learn here", CLASSES[g_class_id].name);
+        const char *t = own ? tl : SHOP[i];
+        float a = clampf((26 - d) / 6.0f, 0, 1), tw = ui_text_width(FONT_BOLD, 16, t);
+        ui_rrect(sx - tw * 0.5f - 11, sy - 14, tw + 22, 28, 7, UIC(34, 24, 18, (int)(215 * a)));
+        ui_rrect_line(sx - tw * 0.5f - 11, sy - 14, tw + 22, 28, 7, 1.2f, UIC(190, 146, 74, (int)(230 * a)));
+        ui_text(FONT_BOLD, 16, sx, sy, t, UIC(255, 226, 160, (int)(255 * a)), ALIGN_CENTER | ALIGN_MIDDLE);
+    }
+}
+
 static void draw_plates(void) {
+    draw_signs();
     const SceneLabel *L;
     int n = scene_labels(&L);
     for (int i = 0; i < n; i++) {
@@ -1737,7 +1878,7 @@ static void draw_banners(void) {
         char buf[64];
         snprintf(buf, sizeof(buf), "LEVEL %d", g_app.levelup_level);
         ui_text_outline(FONT_TITLE, 64 * sc, W * 0.5f, H * 0.36f, buf, ui_alpha(UIC(255, 225, 120, 255), a), UIC(60, 30, 0, (int)(200 * a)), ALIGN_CENTER);
-        ui_text_shadow(FONT_BODY, 20, W * 0.5f, H * 0.36f + 76, "Health restored - 3 stat points to spend (C)", ui_alpha(COL_TEXT, a), ALIGN_CENTER);
+        ui_text_shadow(FONT_BODY, 20, W * 0.5f, H * 0.36f + 76, "You are fully healed. Press C to spend 3 points and get stronger.", ui_alpha(COL_TEXT, a), ALIGN_CENTER);
     }
 }
 

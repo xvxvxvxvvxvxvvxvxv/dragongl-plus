@@ -43,6 +43,9 @@
  * the rules ("3 rounds"): a round is 200 ms, counted by each creature from
  * its own start. A game day is 1440 rounds = 4.8 minutes.*/
 #define BEAT_MS            200LL
+/*A duration of the rules in real time, for the messages to the players.*/
+#define beats_text(buf, cap, rounds) duration_text((buf), (cap), (long long)(rounds) * BEAT_MS)
+#define BEATS_TEXT(rounds)           beats_text((char[32]){0}, 32, (rounds))
 /*The world never jumps ahead by more than this after a stall.*/
 #define MAX_CATCHUP_MS     1000LL
 /*How often the main loop lets time pass: well under a frame of a client,

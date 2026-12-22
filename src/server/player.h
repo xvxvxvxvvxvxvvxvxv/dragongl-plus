@@ -47,6 +47,8 @@ int armour_dex(const ItemTemplate *t, int dex);
 const char *armour_dex_note(const ItemTemplate *t);
 int get_vision_radius(Client *c);
 float get_current_weight(Client *c);
+void gift_scores(int roll[6], ClassType cls);
+float get_carry_limit(const Client *c);
 float get_movement_cooldown(Client *c);
 int get_equipped_mask(Client *c);
 /*"Blessed fine Flaming Longsword +1": the name a player reads.*/
