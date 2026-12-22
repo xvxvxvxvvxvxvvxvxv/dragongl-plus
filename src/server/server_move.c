@@ -90,6 +90,8 @@ static bool is_shop_door(int x, int y) {
     return false;
 }
 
+#define STEP_EARLY_MS 40
+
 static bool cannot_move(Client *c) {
     return rules_has_condition_t(c->effects, c->effect_count, COND_PARALYZED) ||
            rules_has_condition_t(c->effects, c->effect_count, COND_STUNNED) ||
@@ -213,8 +215,6 @@ static void step_onto(Client *c, int nx, int ny, int old_x, int old_y, Game *gam
     c->x = nx;
     c->y = ny;
     fl->entity_grid[ny][nx] = c->entity_id;
-    /*A step does not advance the round counter: the game clock runs at a
-   * fixed 5 ticks/s in update_world(), whatever the players do.*/
 
     if (rules_has_condition_t(c->effects, c->effect_count, COND_BLEEDING)) {
         player_damage(c, 2, DAMAGE_UNTYPED);
@@ -233,11 +233,16 @@ void player_move(Client *c, const MsgMove *m, Client *clients, Game *game) {
     int old_x = c->x, old_y = c->y;
     int old_floor = c->floor_id;
 
+    /*At most 5 steps per second, 10 when hasted (boots of speed). The next
+     * step counts from when this one was due: one that arrives a little
+     * early (STEP_EARLY_MS: network and frame timing) is taken, and the
+     * average speed stays exact, so walking never stutters.*/
     long long now_ms = get_time_ms();
-    if (now_ms - c->last_action_ms < (player_hasted(c) ? 100 : 200)) {
-        return; /*at most 5 steps per second, 10 when hasted (boots of speed)*/
+    long long due_ms = c->last_action_ms + (player_hasted(c) ? 100 : 200);
+    if (now_ms < due_ms - STEP_EARLY_MS) {
+        return;
     }
-    c->last_action_ms = now_ms;
+    c->last_action_ms = now_ms < due_ms ? due_ms : now_ms;
 
     if (cannot_move(c)) {
         send_text_to_client(c->sock, "[SYSTEM] You can't move in this state!");
@@ -257,7 +262,7 @@ void player_move(Client *c, const MsgMove *m, Client *clients, Game *game) {
     }
 
     /*The state goes out even after a blocked step: an attack can end a
-   * fight, and the NPC positions would otherwise stay a tick behind.*/
+   * fight, and the NPC positions would otherwise stay behind.*/
     broadcast_nearby_entities(c, game);
     send_detailed_state(game, c);
     broadcast_player_state(game, c);

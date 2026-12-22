@@ -38,8 +38,12 @@ void player_killed(Game *game, Client *c, const char *by);
 /*Hour and minute of the game day (1 round = 1 game minute).*/
 void get_game_time(Game *game, int *h, int *m);
 
-/*One round of the game: the players, every NPC, the world event, the
- * clouds. The main loop calls it on its fixed-step clock (TICK_MS).*/
+/*Lets ms milliseconds pass: every creature, character and cloud whose
+ * moment comes in them acts. The main loop calls it with the time that
+ * really passed, every few milliseconds.*/
+void world_advance(Game *game, int ms);
+/*The length of one round (BEAT_MS) at once: for the tests and simulations
+ * that count in rounds.*/
 void update_world(Client *clients, Game *game);
 /*Save world.dat + npcs.dat to the state directory (false on failure).*/
 bool save_world_state(Game *game);

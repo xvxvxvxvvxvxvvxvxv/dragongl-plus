@@ -188,6 +188,7 @@ bool aoe_spawn_cloud(Game *game, const SpellTemplate *sp, const SpellCaster *cas
         cl->cx = cx;
         cl->cy = cy;
         cl->floor_id = floor_id;
+        cl->beat_ms = game->clock_ms + BEAT_MS; /*its next round, one beat after the cast*/
         cl->rounds_left = sp->effect.rounds - 1; /*the cast itself is the first round*/
         if (cl->rounds_left <= 0) {
             cl->active = false;
@@ -232,6 +233,10 @@ void aoe_update_clouds(Game *game, Client *clients, int client_count) {
         if (!cl->active) {
             continue;
         }
+        if (cl->beat_ms > game->clock_ms) {
+            continue;
+        }
+        cl->beat_ms += BEAT_MS;
         Client *owner = cloud_owner(cl, clients, client_count);
         cloud_round(cl, game, owner);
         cl->rounds_left--;

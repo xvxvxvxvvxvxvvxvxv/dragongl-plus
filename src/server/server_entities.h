@@ -48,7 +48,7 @@ typedef struct Game Game;
 #define MAX_SHOP_ITEMS         50
 #define MAX_BLOCKED_PLAYERS    16
 
-/*Hunger constants, expressed in ROUNDS (1 round = TICK_MS = 0.2 s real,
+/*Hunger constants, expressed in ROUNDS (1 round = BEAT_MS = 0.2 s real,
  * see server_internal.h). HUNGER_MAX 2000 = 400 s: a character that
  * never eats starves after ~6.7 real minutes, and a full game day
  * (1440 rounds) takes 4.8 real minutes. When re-balancing food, keep
@@ -148,11 +148,18 @@ typedef struct {
     //Respawn
     int spawn_x, spawn_y, respawn_timer;
 
-    // Speed/Tick System (Phase 4)
-    //The entity acts when energy >= ENERGY_THRESHOLD.
-    //Each tick receives energy equal to (template->speed or 2 if not defined).
-    //speed=1: slow (acts every 2 ticks), speed=2: normal, speed=3: fast (acts 2x per tick)
+    /*Unused since the world runs in real time (the clocks below); kept
+     * because npcs.dat stores it.*/
     int energy;
+
+    /*The creature's own clocks, in ms of the world clock (Game.clock_ms).
+     * 0: not started. Nothing here is saved: a creature that wakes up
+     * starts them again (server_world.c, "Real time").*/
+    int64_t beat_ms;  /*next beat of its conditions (NPC_BEAT)*/
+    int64_t think_ms; /*next look at the world: move, or strike if it can*/
+    int64_t act_ms;   /*its last blow or spell is over from then on*/
+    bool acted;       /*set by the AI when this look was an attack or a spell*/
+    int sent_x, sent_y, sent_hp; /*what the DragonGL+ clients were last told*/
 
     // Bones / Ghost system
     bool is_ghost;
@@ -232,7 +239,8 @@ typedef struct {
      * Used by the 12 class transit cantrips (surface <-> deepest explored). */
     int max_floor_explored;
     /* --- Phase 4: Advanced Speed/Tick System --- */
-    long long last_action_ms; /*Last accepted step (ms): at most one per 200 ms*/
+    long long last_action_ms; /*When the last accepted step was due (ms), see player_move*/
+    int64_t beat_ms;          /*Next beat of his conditions, hunger and light (world clock)*/
     long long cmd_window_ms;  /*Start of the current second of text commands*/
     int cmd_in_window;        /*Text commands accepted in it*/
     /*--- Phase 5: Grimoire - spells learned ---

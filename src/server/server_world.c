@@ -18,18 +18,19 @@
  */
 
 /**
- * server_world.c — World tick, NPC respawn and density monitor
+ * server_world.c — The world in real time
  *
- * Contains the world update logic executed on every iteration
- * of the server's main loop:
- *   - Periodic auto-save of players
+ * world_advance() lets some milliseconds pass. Everything that lives has
+ * its own clocks and acts when they say so, not when a shared tick comes
+ * round (see "Real time" below):
  *   - Light source and hunger resource consumption
  *   - Periodic effects and conditions (poison, fire, bleeding)
  *   - Saving throws for condition recovery (players and NPCs)
- *   - Speed/Tick System for NPCs (energy and actions)
+ *   - What the monsters do: each looks, moves and strikes at its own pace
  *   - NPC respawn with countdown
  *   - Density Monitor: emergency respawn if a floor is too empty
- *   - Persistent AoE cloud updates
+ *   - Persistent AoE clouds
+ *   - Periodic auto-save, the calendar
  */
 
 #include "server_plus.h"
@@ -45,22 +46,11 @@
 #include "server_combat.h"
 #include <limits.h>
 
-/*Energy threshold for NPC action in the Speed/Tick System*/
-#define ENERGY_THRESHOLD 10
-
 void get_game_time(Game *game, int *h, int *m) {
     int total_mins = (game->total_turns % 1440);
     *h = (total_mins / 60 + 8) % 24;
     *m = total_mins % 60;
 }
-
-/*============================================================================
- * update_world — Major world state update
- *
- * Each iteration of the server's main loop must be called.
- * @clients: Array of connected clients.
- * @npcs: Array of active and inactive NPCs.
- * ==========================================================================*/
 
 /*Respawn a dead player in town: frees the cell on the old floor, tells
  * that floor the player left, registers the player in the town grid and
@@ -756,11 +746,50 @@ static void awake_floors(const Client *clients, bool awake[MAX_FLOORS]) {
     }
 }
 
-/*One round of an NPC: its periodic damage, morale and saving throws, then
- * as many AI cycles as its energy allows; a dead monster counts down to
- * its respawn instead. Merchants only restock. On a floor that is not
- * awake a living NPC does nothing at all.*/
-static void npc_round(Client *clients, Game *game, NPC *n, const bool awake[MAX_FLOORS]) {
+/* --- Real time -------------------------------------------------------------
+ *
+ * Each creature has three clocks (server_entities.h):
+ *   think  when it next looks at the world. It strikes if something is in
+ *          reach and its last blow is over, else it takes a step;
+ *   act    when its last blow or spell is over;
+ *   beat   when its conditions next count a round (BEAT_MS).
+ * They start at a different moment for every creature, so a room of
+ * monsters moves like a room of monsters, not like a chess board.
+ *
+ * Speed of the bestiary: 1 slow, 2 normal, 3 fast.*/
+
+/*Between two blows of the same creature.*/
+static int npc_act_interval(const NPC *n) {
+    int speed = n->template && n->template->speed > 0 ? n->template->speed : 2;
+    int ms = 2000 / speed;
+    return ms < 400 ? 400 : ms;
+}
+
+/*For one step: always slower than a character (200 ms), who can run away.*/
+static int npc_step_interval(const NPC *n) {
+    int speed = n->template && n->template->speed > 0 ? n->template->speed : 2;
+    static const int k_ms[] = {900, 900, 600, 420};
+    return speed < 4 ? k_ms[speed] : 340;
+}
+
+#define THINK_WAIT_MS 150 /*in a fight but nothing to do now: look again soon*/
+#define THINK_IDLE_MS 300 /*nobody in sight*/
+
+/*A creature that has woken up in the last passed_ms (spawned, or its floor
+ * has visitors again) starts its clocks, each at its own moment within a
+ * round.*/
+static void npc_start_clocks(const Game *game, NPC *n, int passed_ms) {
+    unsigned h = (unsigned)n->entity_id * 2654435761u;
+    int64_t since = game->clock_ms - passed_ms + 1;
+    n->beat_ms = since + (int64_t)(h % (unsigned)BEAT_MS);
+    n->think_ms = since + (int64_t)((h >> 9) % (unsigned)BEAT_MS);
+    n->act_ms = n->think_ms;
+}
+
+/*What only slot order can do, once per calendar round for every NPC of the
+ * world: merchants restock, dead monsters count down to their respawn. On
+ * a floor without visitors nothing else happens.*/
+static void npc_calendar(Game *game, NPC *n, const bool awake[MAX_FLOORS]) {
     if (n->respawn_timer < 0) {
         if (n->active && n->archetype == ARCH_MERCHANT) {
             merchant_round(game, n);
@@ -774,35 +803,71 @@ static void npc_round(Client *clients, Game *game, NPC *n, const bool awake[MAX_
         }
         return;
     }
-    /*An ally counts its rounds even where it sleeps: it ends when its
-     * character has left the floor.*/
-    if (npc_is_ally(n) && !ai_ally_round(game, n, clients, MAX_CLIENTS)) {
-        return;
-    }
     if (n->floor_id < 0 || n->floor_id >= MAX_FLOORS || !awake[n->floor_id]) {
-        return;
+        n->beat_ms = 0; /*asleep: the clocks start again when it wakes up*/
+        /*An ally counts its rounds even where it sleeps: it ends when its
+         * character has left the floor.*/
+        if (npc_is_ally(n)) {
+            (void)ai_ally_round(game, n, game->clients, MAX_CLIENTS);
+        }
+    }
+}
+
+/*A round of its conditions, on its own beat. False if it died of them.*/
+static bool npc_beat(Game *game, NPC *n) {
+    if (npc_is_ally(n) && !ai_ally_round(game, n, game->clients, MAX_CLIENTS)) {
+        return false;
     }
     if (!npc_periodic_damage(game, n)) {
-        return;
+        return false;
     }
     npc_morale(n);
     npc_condition_saves(n);
-    /*Debilitating conditions take the turn; the effects then age by one
-     * round, so an effect of N rounds costs the NPC N turns.*/
-    if (!npc_cannot_act(n)) {
-        /*The NPC gains energy equal to its speed every tick (1 slow, 2
-         * normal, 3 fast) and acts when it reaches ENERGY_THRESHOLD. At most
-         * one action (attack, cast) per round: the first energy cycle of
-         * the round may act, the extra cycles only move.*/
-        n->energy += (n->template && n->template->speed > 0) ? n->template->speed : 2;
-        bool first_cycle = true;
-        while (n->energy >= ENERGY_THRESHOLD) {
-            n->energy -= ENERGY_THRESHOLD;
-            ai_update_npc(game, n, clients, MAX_CLIENTS, first_cycle);
-            first_cycle = false;
+    return true;
+}
+
+static void npc_live(Game *game, NPC *n, int passed_ms) {
+    if (n->respawn_timer < 0 || n->archetype == ARCH_TREASURE || n->archetype == ARCH_GOLD) {
+        return; /*a merchant, a swarm clone, loot: they only stand there*/
+    }
+    int64_t now = game->clock_ms;
+    if (n->beat_ms == 0) {
+        npc_start_clocks(game, n, passed_ms);
+    }
+    bool beat = n->beat_ms <= now;
+    if (beat) {
+        n->beat_ms += BEAT_MS;
+        if (n->beat_ms <= now) {
+            n->beat_ms = now + BEAT_MS;
+        }
+        if (!npc_beat(game, n)) {
+            return;
         }
     }
-    rules_update_effects(n->effects, &n->effect_count);
+    if (n->think_ms <= now) {
+        if (npc_cannot_act(n)) {
+            n->think_ms = now + THINK_WAIT_MS;
+        } else {
+            int x = n->x, y = n->y;
+            n->acted = false;
+            ai_update_npc(game, n, game->clients, MAX_CLIENTS, n->act_ms <= now);
+            if (n->acted) {
+                n->act_ms = now + npc_act_interval(n);
+                n->think_ms = now + THINK_WAIT_MS;
+            } else if (n->x != x || n->y != y) {
+                n->think_ms = now + npc_step_interval(n);
+            } else {
+                n->think_ms = now + (ai_sees_target(game, n) ? THINK_WAIT_MS : THINK_IDLE_MS);
+            }
+            if (n->act_ms > now && n->act_ms < n->think_ms) {
+                n->think_ms = n->act_ms; /*ready to strike again: exactly then*/
+            }
+        }
+    }
+    /*The effects age after the turn: one of N rounds costs N rounds.*/
+    if (beat && n->active) {
+        rules_update_effects(n->effects, &n->effect_count);
+    }
 }
 
 /*A floor whose living NPCs fall under DENSITY_MIN_PCT gets one of its dead
@@ -867,33 +932,30 @@ static void rebalance_floor_density(Game *game) {
     }
 }
 
-void update_world(Client *clients, Game *game) {
+/*The slow side of the world, once per round (BEAT_MS): the calendar and
+ * the hour, the world event, traps and crystals, respawns, restocks, the
+ * autosave. None of it is something a player waits for.*/
+static void world_calendar(Game *game) {
+    Client *clients = game->clients;
     autosave_if_due(clients, game);
-
     game->total_turns++;
     if (game->total_turns % 5 == 0) {
         broadcast_game_time(game, clients);
     }
     update_global_event(game, clients);
-    for (int i = 0; i < MAX_CLIENTS; i++) {
-        player_round(game, clients, i);
-    }
     respawn_traps_and_crystals(game);
 
-    /*Each NPC decays its effects and acts once per round (first_cycle in
-     * npc_round); every dead one counts down.*/
     bool awake[MAX_FLOORS];
     awake_floors(clients, awake);
     for (int i = 0; i < MAX_NPCS; i++) {
-        npc_round(clients, game, &game->npcs[i], awake);
+        npc_calendar(game, &game->npcs[i], awake);
     }
-
-    /*Spawns, deaths and splits of this round.*/
+    /*Deaths and splits since the last time (a spawn is indexed at once).*/
     floor_index_rebuild(game);
-    /*The AI moved the monsters: realign the entity grid, or players would
-     * walk through them. Only where someone is, or was a round ago (the
-     * last cleaning of a floor left): elsewhere no monster moves, and
-     * clearing all the 101 grids (36 MB) was most of the round.*/
+    /*The entity grid follows every step; this only repairs what a death or
+     * a teleport may have left behind. Only where someone is, or was a
+     * round ago: clearing all the 101 grids (36 MB) would cost more than
+     * everything else together.*/
     static bool was_awake[MAX_FLOORS];
     bool rebuild[MAX_FLOORS];
     for (int f = 0; f < MAX_FLOORS; f++) {
@@ -904,7 +966,67 @@ void update_world(Client *clients, Game *game) {
     if (game->total_turns % DENSITY_CHECK == 0) {
         rebalance_floor_density(game);
     }
-    aoe_update_clouds(game, clients, MAX_CLIENTS);
+}
+
+/*Everything whose moment came in the last passed_ms before clock_ms.*/
+static void world_live(Game *game, int passed_ms) {
+    int64_t now = game->clock_ms;
+    if (game->calendar_ms <= now) {
+        game->calendar_ms += BEAT_MS;
+        if (game->calendar_ms <= now) {
+            game->calendar_ms = now + BEAT_MS;
+        }
+        world_calendar(game);
+    }
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        Client *c = &game->clients[i];
+        if (!c->active || !c->authenticated) {
+            c->beat_ms = 0;
+            continue;
+        }
+        if (c->beat_ms == 0) {
+            c->beat_ms = now;
+        }
+        if (c->beat_ms <= now) {
+            c->beat_ms += BEAT_MS;
+            if (c->beat_ms <= now) {
+                c->beat_ms = now + BEAT_MS;
+            }
+            player_round(game, game->clients, i);
+        }
+    }
+    bool awake[MAX_FLOORS];
+    awake_floors(game->clients, awake);
+    for (int f = 0; f < MAX_FLOORS; f++) {
+        if (!awake[f]) {
+            continue;
+        }
+        FloorIter walk = floor_iter(game, f);
+        for (int i; (i = floor_iter_next(&walk)) >= 0;) {
+            npc_live(game, &game->npcs[i], passed_ms);
+        }
+    }
+    aoe_update_clouds(game, game->clients, MAX_CLIENTS);
+}
+
+void world_advance(Game *game, int ms) {
+    while (ms > 0) {
+        /*Never past the next round of the calendar in one go: whoever
+         * counts rounds sees each of them.*/
+        int64_t to_calendar = game->calendar_ms - game->clock_ms;
+        int step = to_calendar > 0 && to_calendar < ms ? (int)to_calendar : ms;
+        if (step > BEAT_MS) {
+            step = (int)BEAT_MS;
+        }
+        game->clock_ms += step;
+        ms -= step;
+        world_live(game, step);
+    }
+}
+
+void update_world(Client *clients, Game *game) {
+    (void)clients;
+    world_advance(game, (int)BEAT_MS);
 }
 
 /*pickup_tombstone_items has been replaced by tombstone_pickup() in tombstone.c*/

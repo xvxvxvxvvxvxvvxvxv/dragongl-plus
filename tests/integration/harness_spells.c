@@ -321,6 +321,7 @@ int test_spell_cloud(void) {
           g_game.clouds[0].rounds_left);
     for (int r = 0; r < 2; r++) {
         int hp = n->hp;
+        g_game.clock_ms += BEAT_MS; /* a cloud counts its rounds by the world clock */
         aoe_update_clouds(&g_game, g_test_clients, MAX_CLIENTS);
         CHECK(n->hp < hp, "round %d of the cloud did nothing", r + 2);
     }

@@ -580,13 +580,22 @@ void plus_sync_client(Game *game, Client *c) {
 }
 
 void plus_sync_all(Game *game) {
+    /*Every pass of the main loop: a creature that moved, was hurt or came
+     * into sight reaches the players at once (12-byte records).*/
+    push_npc_changes(game, plus_client);
+    /*What wears out by itself (light, stock of an open shop) follows once
+     * per round; what a command changes is sent with its answer. Once a
+     * second everything in range again: nothing can stay stale.*/
+    static int64_t s_last_round = -1;
+    int64_t round = game->total_turns;
+    if (round == s_last_round) {
+        return;
+    }
+    s_last_round = round;
     for (int i = 0; i < MAX_CLIENTS; i++) {
         Client *c = &game->clients[i];
         plus_sync_client(game, c);
-        /*Creatures move between the player's steps: a DragonGL+ client gets
-         * their positions every round (12-byte records), so they walk
-         * instead of jumping when the player moves next.*/
-        if (plus_client(c)) {
+        if (plus_client(c) && (round + i) % 5 == 0) {
             broadcast_nearby_entities(c, game);
         }
     }

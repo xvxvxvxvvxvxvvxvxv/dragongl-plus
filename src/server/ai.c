@@ -275,9 +275,7 @@ static Client *find_closest_target(Game *game, NPC *npc, Client *clients, int nu
 
 /*Keeps entity_grid consistent with an NPC move (same convention as player
  * movement in server_move.c: clear the old cell if we own it, set the new
- * one). The grid is fully rebuilt every round tick by sync_entity_grid();
- * these incremental writes keep it correct for collision checks made
- * WITHIN the same tick, by other NPCs.*/
+ * one). These incremental writes keep it exact at every moment.*/
 static void npc_set_cell(Game *game, NPC *npc, int x, int y) {
     if (!game->world) {
         return;
@@ -327,6 +325,29 @@ static bool npc_in_reach(const NPC *npc, const Client *target) {
     return abs(target->x - npc->x) <= 1 && abs(target->y - npc->y) <= 1;
 }
 
+/*The way is taken: a free tile next to it that is not farther from the
+ * target (one axis per step, like A*).*/
+static void step_around(Game *game, NPC *npc, const Client *target, Client *clients,
+                        int num_clients) {
+    static const int k_step[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+    const Map *map = &game->world->floors[npc->floor_id].map;
+    int dx0 = abs(target->x - npc->x), dy0 = abs(target->y - npc->y);
+    int here = dx0 > dy0 ? dx0 : dy0;
+    int first = npc->entity_id & 3; /*not all of them to the same side*/
+    for (int k = 0; k < 4; k++) {
+        const int *st = k_step[(first + k) & 3];
+        int nx = npc->x + st[0], ny = npc->y + st[1];
+        int dx = abs(target->x - nx), dy = abs(target->y - ny);
+        if ((dx > dy ? dx : dy) > here || nx < 0 || ny < 0 || nx >= MAP_WIDTH || ny >= MAP_HEIGHT ||
+            !voxel_passable(map->data[0][ny][nx]) ||
+            cell_occupied(game, nx, ny, npc, clients, num_clients)) {
+            continue;
+        }
+        npc_set_cell(game, npc, nx, ny);
+        return;
+    }
+}
+
 static void default_ai_update(Game *game, NPC *npc, Client *clients, int num_clients,
                               bool new_round) {
     Client *target = find_closest_target(game, npc, clients, num_clients);
@@ -336,18 +357,13 @@ static void default_ai_update(Game *game, NPC *npc, Client *clients, int num_cli
 
     if (npc_in_reach(npc, target)) {
         if (new_round) {
+            npc->acted = true;
             perform_attack_npc(npc, target, game);
         }
         return;
     }
 
-    /*A* movement — recalculate every 3 ticks or when the target has moved*/
-    npc->ai_ctx.state_timer++;
-    if (npc->ai_ctx.state_timer < 3) {
-        return; /* wait for next tick */
-    }
-    npc->ai_ctx.state_timer = 0;
-
+    /*A step along the way to him (npc_step_interval paces the steps).*/
     if (!game->world) {
         return;
     }
@@ -358,10 +374,13 @@ static void default_ai_update(Game *game, NPC *npc, Client *clients, int num_cli
 
     if (steps >= 2) {
         /* path[0] = current position, path[1] = first step.
-         * A* only sees the map: if the first step is occupied by a
-         * player or another NPC, wait for the next tick. */
+         * A* only sees the map: if another creature stands on the first
+         * step, go round it, so that a pack surrounds its prey instead
+         * of queueing up. */
         if (!cell_occupied(game, path[1].x, path[1].y, npc, clients, num_clients)) {
             npc_set_cell(game, npc, path[1].x, path[1].y);
+        } else {
+            step_around(game, npc, target, clients, num_clients);
         }
     } else if (steps == 0) {
         /* A* found no path: direct fallback (e.g. target is adjacent).
@@ -386,6 +405,7 @@ static void default_ai_update(Game *game, NPC *npc, Client *clients, int num_cli
 
 AINodeStatus ai_swarm_behavior(Game *game, NPC *npc, Client *clients, int num_clients,
                                bool new_round) {
+    npc->acted = new_round; /*the chance to split is rolled once per action*/
     if (new_round && npc->hp > 1) {
         /*Adjacent swarms, through the entity grid: 8 lookups instead of a
          * walk of the whole floor for every swarm.*/
@@ -610,6 +630,7 @@ static void ai_ally_behavior(Game *game, NPC *npc, Client *clients, int num_clie
         int dx = abs(enemy->x - npc->x), dy = abs(enemy->y - npc->y);
         if (dx <= 1 && dy <= 1) {
             if (new_round) {
+                npc->acted = true;
                 ally_attack(game, npc, enemy, owner);
             }
             return;
@@ -620,6 +641,13 @@ static void ai_ally_behavior(Game *game, NPC *npc, Client *clients, int num_clie
     if (abs(owner->x - npc->x) > ALLY_FOLLOW || abs(owner->y - npc->y) > ALLY_FOLLOW) {
         ally_step_towards(game, npc, owner->x, owner->y, clients, num_clients);
     }
+}
+
+bool ai_sees_target(Game *game, NPC *npc) {
+    if (npc_is_ally(npc)) {
+        return true; /*it follows its character*/
+    }
+    return find_closest_target(game, npc, game->clients, MAX_CLIENTS) != NULL;
 }
 
 void ai_update_npc(Game *game, NPC *npc, Client *clients, int num_clients, bool new_round) {
@@ -702,6 +730,7 @@ AINodeStatus ai_mage_behavior(Game *game, NPC *npc, Client *clients, int num_cli
     if (new_round) {
         // Try to cast a spell if spell slots are available
         if (npc->spell_slots[1] > 0 && in_sight) {
+            npc->acted = true;
             send_text_to_client(target->sock, "[DANGER] The Mage casts 'Magic Missile' at you!");
             /*Magic Missile: 3 homing missiles, 1d4+1 force damage each,
              * always hits (no attack roll, no AC); a brooch of shielding
@@ -728,6 +757,7 @@ AINodeStatus ai_mage_behavior(Game *game, NPC *npc, Client *clients, int num_cli
 
         //No spells left: attack in melee or back away
         if (npc_in_reach(npc, target)) {
+            npc->acted = true;
             perform_attack_npc(npc, target, game);
             return AI_SUCCESS;
         }
@@ -766,6 +796,7 @@ AINodeStatus ai_void_crawler_behavior(Game *game, NPC *npc, Client *clients, int
     if (new_round) {
         // Phase 1: Enslave
         if (!npc_in_reach(npc, target) && d <= 5) {
+            npc->acted = true;
             if (rand() % 4 == 0) {
                 /*A power of the mind: magic, for the items that ward it.*/
                 bool saved = player_save(target, ABILITY_WIS, 14, SAVE_MAGIC, NULL);
@@ -786,6 +817,7 @@ AINodeStatus ai_void_crawler_behavior(Game *game, NPC *npc, Client *clients, int
 
         // Phase 2: Mucous Cloud / Melee
         if (npc_in_reach(npc, target)) {
+            npc->acted = true;
             if (rand() % 3 == 0) {
                 perform_attack_npc(npc, target, game);
             } else {
@@ -804,9 +836,9 @@ AINodeStatus ai_void_crawler_behavior(Game *game, NPC *npc, Client *clients, int
         }
     }
 
-    // Phase 3: Approach (continuous movement between rounds):
-    // one axis per step, and never onto an occupied cell.
-    if (rand() % 20 == 0) {
+    // Phase 3: Approach, slow and heavy: one axis per step, and never
+    // onto an occupied cell.
+    if (!npc_in_reach(npc, target) && rand() % 5 == 0) {
         int nx = npc->x, ny = npc->y;
         if (npc->x < target->x) {
             nx++;

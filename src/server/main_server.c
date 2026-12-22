@@ -297,16 +297,17 @@ static void take_finished_logins(Client *clients, Game *game, int *resume, int *
 
 /*The main loop, until SIGINT/SIGTERM.
  *
- * update_world() runs on a fixed-step clock: exactly 1/TICK_MS Hz (5
- * rounds/s) of real time, whatever the event loop does, so the game speed
- * never follows the CPU load. A pass runs at most MAX_TICK_CATCHUP_MS of
- * simulation; a stalled system drops the excess instead of fast-forwarding.
- * epoll waits half a tick, so input is served within half a round.*/
-/*Budgets of the two measured durations (server_metrics.h): a round over
- * TICK_BUDGET_MS, or a pass of the loop over half a round, is counted and
- * reported. PERF_LOG_ROUNDS: one [PERF] line every 5 minutes.*/
+ * The world runs in real time: what a player asks for is done as soon as
+ * it arrives, and between two messages the loop lets the time that really
+ * passed go by in the world (world_advance), at least every WORLD_STEP_MS.
+ * There every creature follows its own clocks. The speed of the game never
+ * depends on the load of the machine: after a stall at most MAX_CATCHUP_MS
+ * go by, the rest is dropped instead of fast-forwarded.*/
+/*Budgets of the two measured durations (server_metrics.h): a step of the
+ * world over TICK_BUDGET_MS, or a pass of the loop over LOOP_BUDGET_MS, is
+ * counted and reported. PERF_LOG_ROUNDS: one [PERF] line every 5 minutes.*/
 #define TICK_BUDGET_MS  50
-#define LOOP_BUDGET_MS  (TICK_MS / 2)
+#define LOOP_BUDGET_MS  100
 #define PERF_LOG_ROUNDS 1500
 
 /*One [PERF] line for the window that just ended (or, at shutdown, for the
@@ -321,7 +322,7 @@ static void log_performance(bool lifetime) {
     unsigned queued = 0, queued_max = 0;
     writer_queue_depth(&queued, &queued_max);
     server_log("PERF",
-               "%s: %llu rounds, round p50 %.2f p99 %.2f max %.2f ms (%llu over %d ms); "
+               "%s: %llu world steps, step p50 %.2f p99 %.2f max %.2f ms (%llu over %d ms); "
                "loop p99 %.2f max %.2f ms (%llu over %d ms); writer queue %u (max %u), "
                "logins waiting %u",
                lifetime ? "total" : "last 5 min", (unsigned long long)tick.count, tick.p50_ms,
@@ -333,7 +334,7 @@ static void log_performance(bool lifetime) {
 static void run_server(int s_sock, int epoll_fd, Client *clients, Game *game) {
     struct epoll_event ep_events[MAX_CLIENTS + 2 + CONN_REFUSAL_SLOTS];
     long long last_iter_ms = 0;
-    long long tick_acc_ms = 0;
+    int logged_round = game->total_turns;
     long long stop_checked_ms = 0;
     while (!g_shutdown_requested) {
         if (g_stop_file && get_time_ms() - stop_checked_ms >= 1000) {
@@ -346,7 +347,7 @@ static void run_server(int s_sock, int epoll_fd, Client *clients, Game *game) {
         }
         int n_events =
             epoll_wait(epoll_fd, ep_events, (int)(sizeof(ep_events) / sizeof(ep_events[0])),
-                       (int)(TICK_MS / 2));
+                       (int)WORLD_STEP_MS);
         uint64_t pass_start_us = metrics_now_us();
         int resume[MAX_CLIENTS];
         int n_resume = 0;
@@ -374,22 +375,24 @@ static void run_server(int s_sock, int epoll_fd, Client *clients, Game *game) {
         if (last_iter_ms == 0) {
             last_iter_ms = now_ms;
         }
-        tick_acc_ms += now_ms - last_iter_ms;
+        long long passed_ms = now_ms - last_iter_ms;
         last_iter_ms = now_ms;
-        if (tick_acc_ms > MAX_TICK_CATCHUP_MS) {
-            tick_acc_ms = MAX_TICK_CATCHUP_MS; /*drop the excess, never fast-forward*/
+        if (passed_ms > MAX_CATCHUP_MS) {
+            passed_ms = MAX_CATCHUP_MS; /*drop the excess, never fast-forward*/
         }
-        while (tick_acc_ms >= TICK_MS) {
-            uint64_t round_start_us = metrics_now_us();
-            update_world(clients, game);
-            plus_sync_all(game); /*DragonGL+: what the round changed*/
-            metrics_record(METRIC_TICK, metrics_now_us() - round_start_us);
-            tick_acc_ms -= TICK_MS;
-            if (game->total_turns % PERF_LOG_ROUNDS == 0) {
+        if (passed_ms > 0) {
+            uint64_t start_us = metrics_now_us();
+            world_advance(game, (int)passed_ms);
+            metrics_record(METRIC_TICK, metrics_now_us() - start_us);
+            if (game->total_turns >= logged_round + PERF_LOG_ROUNDS) {
+                logged_round = game->total_turns;
                 log_performance(false);
                 metrics_window_reset();
             }
         }
+        /*DragonGL+: whatever moved, changed or died since the last pass, by
+         * its own clock or by a command, reaches the players now.*/
+        plus_sync_all(game);
         /*Write what the kernel accepts, remove the clients marked for removal
      * (their "left floor" notices are queued for the others), write again,
      * then ask epoll for EPOLLOUT only where bytes are still waiting.*/

@@ -508,3 +508,87 @@ int test_starting_gear(void) {
     }
     return 0;
 }
+
+/* Real time: every creature follows its own clocks. A pack does not step at
+ * the same moment, a creature strikes as soon as it has walked up, its blows
+ * keep their pace however finely the time passes, and each round of a
+ * condition is counted once. */
+int test_real_time(void) {
+    enum { PACK = 6 };
+    hx_reset_world();
+    Client *c = hero(0, "runner", FLOOR, CX, CY);
+    CHECK(c != NULL, "no player");
+    g_game.event.type = 0;
+    c->max_hp = c->hp = 100000;
+    NPC *pack[PACK];
+    for (int i = 0; i < PACK; i++) {
+        pack[i] = monster(10 + i, NULL, FLOOR, CX + 5, CY - 3 + i);
+        pack[i]->respawn_timer = 0;
+        ai_attach_behavior(pack[i]);
+    }
+    int moments = 0, moves = 0;
+    for (int ms = 0; ms < 1500; ms += 5) {
+        int x[PACK], y[PACK], now = 0;
+        for (int i = 0; i < PACK; i++) {
+            x[i] = pack[i]->x;
+            y[i] = pack[i]->y;
+        }
+        world_advance(&g_game, 5);
+        for (int i = 0; i < PACK; i++) {
+            now += x[i] != pack[i]->x || y[i] != pack[i]->y;
+        }
+        moves += now;
+        moments += now > 0;
+    }
+    CHECK(moves >= 2 * PACK, "only %d steps in 1.5 s", moves);
+    CHECK(moments > moves / 2, "%d steps in %d moments: the pack marches in step", moves, moments);
+    for (int i = 1; i < PACK; i++) {
+        npc_set_active(&g_game, pack[i], false);
+        g_game.world->floors[FLOOR].entity_grid[pack[i]->y][pack[i]->x] = 0;
+        pack[i]->respawn_timer = -1;
+    }
+
+    /* Three seconds next to a creature: its first blow at once, the others
+     * at the pace of its speed (2000 ms / speed). */
+    NPC *foe = pack[0];
+    g_game.world->floors[FLOOR].entity_grid[foe->y][foe->x] = 0;
+    foe->x = CX + 1;
+    foe->y = CY;
+    g_game.world->floors[FLOOR].entity_grid[CY][CX + 1] = foe->entity_id;
+    foe->act_ms = 0;
+    rules_force_d20(20);
+    int pace = 2000 / (foe->template && foe->template->speed > 0 ? foe->template->speed : 2);
+    int blows = 0, first_ms = -1, last_ms = -1;
+    for (int ms = 0; ms < 3000; ms += 5) {
+        int hp = c->hp;
+        world_advance(&g_game, 5);
+        if (c->hp < hp) {
+            blows++;
+            CHECK(last_ms < 0 || abs(ms - last_ms - pace) <= 10, "%d ms between two blows, not %d",
+                  ms - last_ms, pace);
+            last_ms = ms;
+            if (first_ms < 0) {
+                first_ms = ms;
+            }
+        }
+    }
+    rules_force_d20(0);
+    CHECK(first_ms >= 0 && first_ms <= 600, "the first blow after %d ms", first_ms);
+    CHECK(blows >= 3000 / pace - 1, "%d blows in 3 s", blows);
+
+    /* A condition of 5 rounds lasts a second, in small steps or in one. */
+    afflict(c, "Blinded", 5);
+    int gone_ms = -1;
+    for (int ms = 5; ms <= 2000 && gone_ms < 0; ms += 5) {
+        world_advance(&g_game, 5);
+        if (!has(c->effects, c->effect_count, "Blinded")) {
+            gone_ms = ms;
+        }
+    }
+    CHECK(gone_ms > 800 && gone_ms <= 1000, "5 rounds took %d ms", gone_ms);
+    int turns = g_game.total_turns;
+    world_advance(&g_game, 1000);
+    CHECK(g_game.total_turns == turns + 5, "%d rounds of the calendar in 1 s",
+          g_game.total_turns - turns);
+    return 0;
+}
