@@ -130,6 +130,14 @@ void scene_cam_orbit(float dyaw, float dpitch) {
     cam_yaw_t += dyaw;
     cam_pitch_t = clampf(cam_pitch_t + dpitch, 0.35f, 1.45f);
 }
+/*What a hero of each class is seen holding when we only know the class.*/
+static int class_weapon(int cls) {
+    static const int W[12] = {WPN_AXE, WPN_SWORD, WPN_MACE, WPN_STAFF, WPN_SWORD, WPN_NONE,
+                              WPN_SWORD, WPN_BOW, WPN_DAGGER, WPN_STAFF, WPN_STAFF, WPN_STAFF};
+    return cls >= 0 && cls < 12 ? W[cls] : WPN_SWORD;
+}
+static bool class_shield(int cls) { return cls == 2 || cls == 4 || cls == 6; }
+
 void scene_cam_zoom(float f) { cam_dist_t = clampf(cam_dist_t * f, 6.0f, 34.0f); }
 void scene_cam_reset(void) { cam_yaw_t = 0; cam_pitch_t = 0.88f; cam_dist_t = 15.0f; }
 float scene_cam_yaw(void) { return cam_yaw; }
@@ -548,6 +556,10 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
 
     /*--- entities ---*/
     g_nlabels = 0;
+    /*Developer aid: DRAGONGL_POSE=move,attack[,yaw] puts everybody in a pose.*/
+    const char *pose_env = getenv("DRAGONGL_POSE");
+    float pose[3] = {0, 0, 0};
+    if (pose_env) sscanf(pose_env, "%f,%f,%f", &pose[0], &pose[1], &pose[2]);
     float sc_vr2 = ((float)vr + 1.5f) * ((float)vr + 1.5f);
     int ent_lights_room = 6;
     for (int i = 0; i < CLIENT_MAX_ENTITIES; i++) {
@@ -581,9 +593,20 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
         mp.fade = 1.0f;
         mp.is_boss = e->archetype == 5;
         mp.weapon = WPN_SWORD;
-        if (e->kind == KIND_PLAYER) { mp.weapon = (e->class_id == 11 || e->class_id == 9) ? WPN_STAFF : WPN_SWORD; mp.cape = true; }
+        if (e->kind == KIND_PLAYER) {
+            mp.weapon = class_weapon(e->class_id);
+            mp.shield = class_shield(e->class_id);
+            mp.cape = true;
+        }
+        if (pose_env) {
+            mp.move = pose[0];
+            mp.walk = pose[0] > 0 ? (float)time * 6.0f : 0;
+            mp.attack = pose[1];
+            a->yaw = pose[2];
+        }
+        mp.lod = (d2 > 9.0f * 9.0f ? 1 : 0) + (g_nlabels > 24 ? 1 : 0) + (in->quality == 0 ? 1 : 0); /*crowds cost less*/
         ModelOut mo;
-        v3 pos = v3m(a->x, 0, a->z);
+        v3 pos = v3m(a->x, world_ground_y(a->x, a->z), a->z);
         model_build(&g_dyn, &g_trans, &g_add, pos, a->yaw, &mp, g_cam_right, g_cam_up, &mo);
         if (mo.has_light && ent_lights_room > 0 && nl < GFX_MAX_LIGHTS) { L[nl++] = mo.light; ent_lights_room--; }
         /*blob shadow*/
@@ -674,7 +697,7 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
         mp.helm = in->helm;
         mp.cape = in->cape;
         ModelOut mo;
-        model_build(&g_dyn, &g_trans, &g_add, pp, g_me.yaw, &mp, g_cam_right, g_cam_up, &mo);
+        model_build(&g_dyn, &g_trans, &g_add, v3m(pp.x, world_ground_y(pp.x, pp.z), pp.z), g_me.yaw, &mp, g_cam_right, g_cam_up, &mo);
         Mat sh = matc(MAT_SHADOW, RGBA8(255, 255, 255, 190));
         mesh_decal(&g_trans, pp.x, pp.z, 0.015f, 0.45f, 0, &sh);
         Mat ring = matg(MAT_RUNE, RGBA8(90, 200, 255, 140), 1.0f);
@@ -695,10 +718,8 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
         mp.walk = (float)time * 2.0f;
         mp.move = 0.0f;
         mp.attack = fmodf((float)time, 4.0f) < 1.0f ? fmodf((float)time, 1.0f) + 0.001f : 0.0f;
-        static const int cls_weapon[12] = {WPN_AXE, WPN_SWORD, WPN_MACE, WPN_STAFF, WPN_SWORD, WPN_NONE,
-                                           WPN_SWORD, WPN_BOW, WPN_DAGGER, WPN_STAFF, WPN_STAFF, WPN_STAFF};
-        mp.weapon = (in->preview_class >= 0 && in->preview_class < 12) ? cls_weapon[in->preview_class] : WPN_SWORD;
-        mp.shield = in->preview_class == 2 || in->preview_class == 6;
+        mp.weapon = class_weapon(in->preview_class);
+        mp.shield = class_shield(in->preview_class);
         mp.cape = true;
         v3 side = v3scale(g_cam_right, in->preview_offset_x);
         v3 mpos = v3add(pp, side);

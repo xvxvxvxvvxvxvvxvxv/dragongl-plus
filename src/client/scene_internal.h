@@ -70,6 +70,7 @@ typedef struct {
     int weapon;
     bool shield, helm, cape, is_boss;
     float fade;      /*1 = opaque; < 1 = dying (drawn translucent)*/
+    int lod;         /*0 = full detail, 1, 2 = far away*/
 } ModelParams;
 
 typedef struct {

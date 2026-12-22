@@ -92,19 +92,28 @@ static bool dev_view(FrameSnapshot *s) {
     s->vision_radius = fl ? 12 : 20;
     s->movement_cooldown = 0.2f;
     s->game_h = hour;
-    for (int k = 0; zoo && k < KIND_COUNT * 2; k++) {
+    /*zoo 1: every kind; 2: heroes of every class; 3: animals; 4: monsters*/
+    static const char *const BEASTS[] = {"Wolf", "Brown Bear", "Giant Rat", "Boar", "Elk", "Lion", "Giant Lizard", "Bull", "Horse", "Ape", "Winter Wolf", "Panther", "Crocodile", "Mastiff", "Goat"};
+    static const struct { int kind; const char *name; } ODD[] = {
+        {KIND_INSECT, "Giant Spider"}, {KIND_INSECT, "Giant Scorpion"}, {KIND_INSECT, "Fire Beetle"}, {KIND_FLYER, "Giant Bat"}, {KIND_FLYER, "Blood Hawk"},
+        {KIND_FLYER, "Giant Owl"}, {KIND_ELEMENTAL, "Fire Elemental"}, {KIND_ELEMENTAL, "Water Elemental"}, {KIND_ELEMENTAL, "Air Elemental"}, {KIND_ELEMENTAL, "Earth Elemental"},
+        {KIND_ELEMENTAL, "Ice Elemental"}, {KIND_PLANT, "Violet Fungus"}, {KIND_PLANT, "Awakened Tree"}, {KIND_UNDEAD, "Lich"}, {KIND_UNDEAD, "Vampire"},
+        {KIND_UNDEAD, "Zombie"}, {KIND_HUMANOID, "Goblin"}, {KIND_HUMANOID, "Orc"}, {KIND_HUMANOID, "Kobold"}, {KIND_GIANT, "Troll"}};
+    int count = zoo == 1 ? KIND_COUNT : zoo == 2 ? 12 : zoo == 3 ? 15 : zoo == 4 ? 20 : 0;
+    for (int k = 0; k < count; k++) {
         Entity *e = &s->entities[k];
         memset(e, 0, sizeof(*e));
         e->active = true;
         e->has_info = true;
         e->id = 1000 + k;
-        e->x = x - 7 + (k % 8) * 2;
-        e->y = y - 5 + (k / 8) * 2;
+        e->x = x - 4 + (k % 5) * 2;
+        e->y = y - 3 + (k / 5) * 2;
         e->hp = e->max_hp = 10;
-        e->kind = k % KIND_COUNT;
+        e->kind = zoo == 1 ? k : zoo == 2 ? KIND_PLAYER : zoo == 3 ? KIND_BEAST : ODD[k].kind;
         e->is_player = e->kind == KIND_PLAYER;
-        e->look_seed = (uint32_t)k * 2654435761u;
-        snprintf(e->username, sizeof(e->username), "Kind %d", e->kind);
+        e->class_id = k % 12;
+        e->look_seed = hash_u32((uint32_t)k + 40u);
+        snprintf(e->username, sizeof(e->username), "%s", zoo == 3 ? BEASTS[k] : zoo == 4 ? ODD[k].name : "Someone");
     }
     scene_cam_zoom(dist / 15.0f);
     return true;

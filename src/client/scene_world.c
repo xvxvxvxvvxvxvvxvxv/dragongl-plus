@@ -340,14 +340,7 @@ static inline void vert(SVert *s, v3 p, v3 n, float u, float v, int l1, int l2, 
 /* ------------------------------ ground ------------------------------- */
 
 #define N 4 /*pieces of a tile's side*/
-static const float g_uvk[2] = {0.5f, 0.75f};
-/*texture repeats per tile: broad patterns for made floors*/
-static float ground_uv(int layer) {
-    switch (layer) {
-    case MAT_COBBLE: case MAT_PLANK: return g_uvk[1];
-    default: return g_uvk[0];
-    }
-}
+#define GROUND_UV 0.5f /*texture repeats per tile: one for all, so grounds that share a piece line up*/
 
 static float bed_y(float water, float lava) {
     return -0.42f * smoothstepf(0.28f, 0.90f, water) - 0.34f * smoothstepf(0.28f, 0.90f, lava);
@@ -391,7 +384,7 @@ static void build_ground(Chunk *ck, const Cell *c) {
     if (c->nsolid == 9) return;
     if (c->nsolid == 0 && c->one_mat && !c->nwater && !c->nlava) {
         int l = c->mat[4];
-        float k = ground_uv(l);
+        float k = GROUND_UV;
         SVert *s = mesh_alloc(&ck->opaque, 6);
         if (!s) return;
         static const float Q[6][2] = {{-0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, -0.5f}, {-0.5f, 0.5f}, {0.5f, -0.5f}, {-0.5f, -0.5f}};
@@ -436,7 +429,7 @@ static void build_ground(Chunk *ck, const Cell *c) {
             static const int Q[6][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 1}, {1, 0}, {0, 0}};
             SVert *s = mesh_alloc(&ck->opaque, 6);
             if (!s) return;
-            float uk = ground_uv(l1);
+            float uk = GROUND_UV;
             for (int q = 0; q < 6; q++) {
                 int a = i + Q[q][0], b = j + Q[q][1];
                 float x = bx + (float)a / N - 0.5f, z = bz + (float)b / N - 0.5f, blend = 0;
