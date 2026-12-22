@@ -261,6 +261,18 @@ int test_search_and_disarm(void) {
     rules_force_d20(0);
     CHECK(c->spell_slots[1] == 1 && said("Arcane Dissipation") && said("Focus +4"),
           "no arcane disarm");
+
+    /* The XP of a disarmed trap takes the rogue to the next level at once. */
+    spikes->active = rune->active = dart->active = false; /* only the new one is next to him */
+    Trap *last = trap_at(FLOOR, TRAP_SPIKES, CX - 1, CY + 1);
+    last->detected = true;
+    c->level = 1;
+    c->xp = 299; /* level 2 at 300 */
+    rules_force_d20(20);
+    run(c, "disarm");
+    rules_force_d20(0);
+    CHECK(!last->active && c->level == 2 && said("RISEN TO LEVEL 2"),
+          "disarming XP gave no level: level %d", c->level);
     return 0;
 }
 
@@ -448,6 +460,14 @@ int test_mining(void) {
     CHECK(fl->map.data[0][CY][CX - 1] == VOXEL_OBSIDIAN && c->gold == gold &&
               fl->crystal_respawn_count == respawns && said("nothing to dig"),
           "obsidian mined as a crystal");
+
+    /* The XP of a gold vein takes the miner to the next level at once. */
+    c->level = 1;
+    c->xp = 299; /* level 2 at 300 */
+    fl->map.data[0][CY][CX + 1] = VOXEL_GOLD_VEIN;
+    run(c, "tunnel e");
+    CHECK(c->level == 2 && said("RISEN TO LEVEL 2"), "mining XP gave no level: level %d",
+          c->level);
 
     place(c, 0, CX, CY);
     g_game.world->floors[0].map.data[0][CY][CX + 1] = VOXEL_CRYSTAL_BLUE;

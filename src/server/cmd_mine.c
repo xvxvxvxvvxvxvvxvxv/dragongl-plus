@@ -23,6 +23,7 @@
 
 #include "server_internal.h"
 #include "server_cmd.h"
+#include "player.h"
 
 /*Only a miner's pickaxe or a shovel digs: a war pick is a weapon.*/
 bool is_digging_tool(const ItemInstance *it) {
@@ -189,7 +190,6 @@ bool cmd_tunnel(Client *c, const char *cmd, Game *game) {
         int before = c->hp;
         c->hp = (c->hp + 15 > c->max_hp) ? c->max_hp : c->hp + 15;
         f->map.data[0][ty][tx] = VOXEL_FLOOR;
-        send_detailed_state(game, c);
         send_text_to_client(
             c->sock,
             "[MINE] You extract the glowing mushrooms and absorb their life essence (+%d HP).",
@@ -203,6 +203,10 @@ bool cmd_tunnel(Client *c, const char *cmd, Game *game) {
         send_text_to_client(c->sock, "[SYSTEM] There is nothing to dig or mine there.");
         return true;
     }
+    /*Gold and crystals give XP: it may be a level; the HUD shows the new
+     * gold and XP.*/
+    check_level_up(c);
+    send_detailed_state(game, c);
     send_map_chunk(c->sock, &f->map, c->x, c->y, INITIAL_VIEW_RADIUS);
     return true;
 }

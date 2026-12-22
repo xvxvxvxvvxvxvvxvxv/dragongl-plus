@@ -599,6 +599,7 @@ static void disarm_success(Client *c, Floor *f, Trap *t, const DisarmCheck *k) {
             "[RECOVERY] You extract valuable materials and alchemical resources from the mechanism (+%lu Gold Coins)!",
             (unsigned long)gold_salvage);
     }
+    check_level_up(c);
 }
 
 /*A fumble: the trap fires on the player as if he had stepped on it.*/
@@ -670,6 +671,8 @@ bool cmd_disarm(Client *c, const char *cmd, Game *game) {
             c->sock,
             "[DISARM] The attempt fails, but you retreat in time before triggering the mechanism.");
     }
+    /*XP and salvage gold, or the slot of an arcane attempt, on the HUD.*/
+    send_detailed_state(game, c);
     return true;
 }
 
