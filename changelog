@@ -1,3 +1,10 @@
+* Tue Dec 22 2026 DragonGL+ - 2026.12.22.01
+- PROGRESSION: the XP of a mined gold vein or crystal and of a disarmed
+  trap did not raise the level, even past the threshold: the level-up
+  waited for the next kill or spell. It comes at once now, and the HUD
+  shows the new gold and XP (and the slot of an arcane disarm) without
+  waiting for the next step.
+
 * Fri Dec 18 2026 DragonGL+ - 2026.12.18.01
 - COMBAT: 'shoot' with a melee weapon in the right hand and a bow in the
   left said "You hold no ranged weapon"; the ranged weapon in either hand
