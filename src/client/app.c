@@ -242,10 +242,12 @@ static bool is_hostile(const Entity *e) {
     return e && !e->is_player && !e->is_merchant && !e->is_tombstone && e->kind != KIND_CHEST && e->kind != KIND_GOLD;
 }
 
-/*Same rule as the server: diagonal steps cost sqrt(2) times longer.*/
+/*The server takes a step every 200 ms (100 when hasted); a heavy load
+ * makes them longer, a diagonal one covers sqrt(2) tiles.*/
 static float step_interval(int dx, int dy) {
     float cd = g_app.snap->movement_cooldown;
-    if (cd < 0.21f) cd = 0.21f; /*server rate limit: 200 ms*/
+    if (cd < 0.1f) cd = 0.1f;
+    if (client_classic()) cd += 0.01f; /*Nicola's server refuses a step that is early at all*/
     if (dx != 0 && dy != 0) cd *= 1.4142f;
     return cd;
 }
@@ -260,16 +262,77 @@ static float attack_interval(void) {
     return 1.0f;
 }
 
+/* --- Prediction of the own hero ---
+ * A step is shown the moment the key goes down, not when the server has
+ * answered. The steps on their way wait here until the server's position
+ * confirms them; one that it does not confirm in time (something was in the
+ * way) is taken back.*/
+#define PREDICT_MAX 8
+#define PREDICT_TIMEOUT 0.6
+static struct { int x, y; double t; } g_pred[PREDICT_MAX];
+static int g_npred, g_pred_floor;
+
+static void predict_reset(void) { g_npred = 0; }
+
+static bool tile_taken(int x, int y) {
+    for (int i = 0; i < CLIENT_MAX_ENTITIES; i++) {
+        const Entity *e = &g_app.snap->entities[i];
+        if (e->active && e->x == x && e->y == y && e->id != g_app.snap->my_entity_id && !e->is_tombstone) return true;
+    }
+    return false;
+}
+
+static void predict_step(int dx, int dy) {
+    int x = g_app.snap->my_x + dx, y = g_app.snap->my_y + dy;
+    if (x < 0 || y < 0 || x >= MAP_WIDTH || y >= MAP_HEIGHT) return;
+    TileType t = g_app.snap->map[y][x];
+    /*stairs and doors change more than the position: wait for the server*/
+    if (!tile_walkable(t) || t == VOXEL_STAIRS_DOWN || t == VOXEL_STAIRS_UP || tile_taken(x, y)) return;
+    if (g_npred == PREDICT_MAX) return;
+    g_pred[g_npred].x = x;
+    g_pred[g_npred].y = y;
+    g_pred[g_npred].t = g_app.time;
+    g_npred++;
+    g_app.snap->my_x = x;
+    g_app.snap->my_y = y;
+}
+
+/*Puts the hero of a fresh snapshot where the steps on their way lead.*/
+static void predict_apply(FrameSnapshot *s) {
+    if (s->my_floor != g_pred_floor) {
+        g_pred_floor = s->my_floor;
+        g_npred = 0;
+    }
+    for (int i = g_npred - 1; i >= 0; i--)
+        if (g_pred[i].x == s->my_x && g_pred[i].y == s->my_y) {
+            /*confirmed, and with it every step before*/
+            g_npred -= i + 1;
+            memmove(g_pred, g_pred + i + 1, sizeof(g_pred[0]) * (size_t)g_npred);
+            break;
+        }
+    if (g_npred && (g_app.time - g_pred[0].t > PREDICT_TIMEOUT || abs(g_pred[0].x - s->my_x) > 2 ||
+                    abs(g_pred[0].y - s->my_y) > 2))
+        g_npred = 0;
+    if (g_npred) {
+        s->my_x = g_pred[g_npred - 1].x;
+        s->my_y = g_pred[g_npred - 1].y;
+    }
+}
+
 static void send_step(int dx, int dy) {
     client_send_move(dx, dy);
     float iv = step_interval(dx, dy);
+    g_app.step_s = iv;
     /*bumping a hostile creature is an attack: wait for the next round*/
     int tx = g_app.snap->my_x + dx, ty = g_app.snap->my_y + dy;
     for (int i = 0; i < CLIENT_MAX_ENTITIES; i++) {
         const Entity *e = &g_app.snap->entities[i];
         if (e->active && e->x == tx && e->y == ty && is_hostile(e)) { iv = fmaxf(iv, attack_interval()); break; }
     }
-    g_app.next_step_time = g_app.time + iv;
+    /*the next step counts from when this one was due: frames do not add up*/
+    double due = g_app.time - g_app.next_step_time < 0.05 ? g_app.next_step_time : g_app.time;
+    g_app.next_step_time = due + iv;
+    predict_step(dx, dy);
     if (g_app.time - g_app.last_step_sound > 0.25) {
         audio_sfx_pitch(SFX_STEP, 0.35f, 0, 0.9f + (float)(rand() % 20) / 100.0f);
         g_app.last_step_sound = g_app.time;
@@ -567,6 +630,7 @@ static void connection_watch(void) {
             g_app.windows = 0;
             g_app.dead = false;
             g_app.last_floor_seen = -1;
+            predict_reset();
             /*replay what arrived while connecting (welcome banner, first
              * messages) - it used to be skipped*/
             pthread_mutex_lock(&g_state_mutex);
@@ -667,7 +731,10 @@ void app_run(void) {
         connection_watch();
         bool in_game = g_app.screen == SCR_GAME;
         FrameSnapshot *snap = in_game ? g_app.snap : g_app.title_snap;
-        if (in_game) frame_snapshot_acquire(g_app.snap);
+        if (in_game) {
+            frame_snapshot_acquire(g_app.snap);
+            predict_apply(g_app.snap);
+        }
 
         if (in_game) {
             hud_handle_events();
@@ -676,8 +743,9 @@ void app_run(void) {
 
         SceneInput si;
         memset(&si, 0, sizeof(si));
-        si.title_mode = !in_game;
+        si.title_mode = !in_game && !getenv("DRAGONGL_VIEW");
         si.quality = g_settings.quality;
+        si.step_s = g_app.step_s;
         si.brightness = g_settings.brightness;
         si.hover_id = g_app.hover_id;
         si.target_id = g_app.target_id;
@@ -787,9 +855,11 @@ bool app_init(const GfxBackend *gfx) {
         g_app.win = NULL;
         return false;
     }
-    uint8_t *mats = textures_generate();
+    uint8_t *surf;
+    uint8_t *mats = textures_generate(&surf);
     if (!mats) return false;
-    gfx->upload_materials(mats, MAT_TEX_SIZE, MAT_COUNT);
+    gfx->upload_materials(mats, surf, MAT_TEX_SIZE, MAT_COUNT);
+    free(surf);
     free(mats);
     if (!ui_init()) return false;
     scene_init();

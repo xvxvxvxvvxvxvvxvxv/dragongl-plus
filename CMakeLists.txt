@@ -217,6 +217,7 @@ if(DRAGONGL_BUILD_CLIENT)
         src/client/ui_icons.c
         src/client/scene.c
         src/client/scene_world.c
+        src/client/scene_props.c
         src/client/scene_models.c
         src/client/fx.c
         src/client/mesh.c

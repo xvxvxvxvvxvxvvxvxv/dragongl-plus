@@ -40,7 +40,11 @@ typedef struct {
     float attack;        /*0 idle, (0,1] swinging*/
     float hurt;
     float spawn;         /*0..1 appear animation*/
-    int last_x, last_y;
+    int last_x, last_y;  /*tile it is heading to*/
+    float speed;         /*tiles per second of the current step*/
+    float pace;          /*seconds a step of this creature takes (learnt)*/
+    float since;         /*seconds since the last step began*/
+    float yaw_t;         /*direction it turns to*/
 } EntAnim;
 
 typedef struct {
@@ -279,7 +283,7 @@ static EntAnim *anim_of(const FrameSnapshot *s, int id) {
 
 static void face(EntAnim *a, v3 from, v3 to) {
     float dx = to.x - from.x, dz = to.z - from.z;
-    if (dx * dx + dz * dz > 1e-4f) a->yaw = atan2f(dx, dz);
+    if (dx * dx + dz * dz > 1e-4f) a->yaw_t = atan2f(dx, dz);
 }
 
 void scene_handle_event(const ClientEvent *e, const FrameSnapshot *s) {
@@ -398,7 +402,12 @@ void scene_handle_event(const ClientEvent *e, const FrameSnapshot *s) {
 /* Frame                                                               */
 /* ------------------------------------------------------------------ */
 
-static void step_anim(EntAnim *a, int tx, int ty, float dt, float speed) {
+/*Continuous motion. The server says which tile a creature steps to the
+ * moment it does; it then walks there at an even speed that takes exactly
+ * as long as its steps take, so that it arrives when the next one begins.
+ * step_s: the length of a step when it is known (the own hero), else 0:
+ * it is learnt from the time between the steps.*/
+static void step_anim(EntAnim *a, int tx, int ty, float dt, float step_s) {
     if (!a->init) {
         a->x = (float)tx;
         a->z = (float)ty;
@@ -406,23 +415,37 @@ static void step_anim(EntAnim *a, int tx, int ty, float dt, float speed) {
         a->last_x = tx;
         a->last_y = ty;
         a->spawn = 0;
-        a->yaw = 0;
+        a->yaw = a->yaw_t = hash1f((uint32_t)a->id * 7u + 1u) * MX_TAU;
+        a->pace = 0.6f;
+        a->since = 10.0f;
+        a->speed = 0;
     }
+    a->since += dt;
     float dx = (float)tx - a->x, dz = (float)ty - a->z;
     float d = sqrtf(dx * dx + dz * dz);
-    if (d > 4.0f) { a->x = (float)tx; a->z = (float)ty; d = 0; }
+    if (d > 4.0f) { a->x = (float)tx; a->z = (float)ty; a->speed = 0; d = 0; a->last_x = tx; a->last_y = ty; }
+    if (tx != a->last_x || ty != a->last_y) {
+        /*steps in a row: how long did the last one take?*/
+        if (a->since < 1.3f) a->pace = lerpf(a->pace, clampf(a->since, 0.09f, 1.0f), 0.5f);
+        a->since = 0;
+        a->last_x = tx;
+        a->last_y = ty;
+        a->speed = d / (step_s > 0 ? step_s : a->pace);
+    }
     if (d > 1e-3f) {
-        float step = fminf(d, speed * dt * (1.0f + d * 0.5f));
+        float step = fminf(d, fmaxf(a->speed, 0.8f) * dt);
         a->x += dx / d * step;
         a->z += dz / d * step;
-        float ty_ = atan2f(dx, dz);
-        a->yaw += angle_diff(a->yaw, ty_) * fminf(1.0f, dt * 14.0f);
-        a->move = fminf(1.0f, a->move + dt * 8.0f);
-        a->walk += dt * speed * 4.2f;
+        a->yaw_t = atan2f(dx, dz);
+        a->move = fminf(1.0f, a->move + dt * 9.0f);
+        a->walk += step * 4.0f; /*feet follow the ground covered*/
     } else {
-        a->move = fmaxf(0.0f, a->move - dt * 5.0f);
-        if (a->move > 0) a->walk += dt * 6.0f;
+        /*between two steps of a walk the legs keep going*/
+        bool walking = a->since < a->pace + 0.12f && a->speed > 0;
+        a->move = walking ? a->move : fmaxf(0.0f, a->move - dt * 6.0f);
+        if (!walking) a->speed = 0;
     }
+    a->yaw += angle_diff(a->yaw, a->yaw_t) * (1.0f - expf(-dt * 12.0f));
     if (a->attack > 0) {
         a->attack += dt * 2.6f;
         if (a->attack >= 1.0f) a->attack = 0;
@@ -457,30 +480,27 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
     out->draw_scene = true;
 
     /*--- player ---*/
-    float move_speed = 1.0f / fmaxf(0.08f, snap->movement_cooldown > 0 ? snap->movement_cooldown : 0.2f);
     g_preview = in->title_mode && in->preview;
     if (in->title_mode) {
         v3 c = g_preview ? v3m((float)in->preview_x, 0, (float)in->preview_y) : v3m((float)snap->my_x, 0, (float)snap->my_y);
         g_me.x = c.x; g_me.z = c.z; g_me.init = true;
     } else {
-        step_anim(&g_me, snap->my_x, snap->my_y, dt, move_speed);
+        step_anim(&g_me, snap->my_x, snap->my_y, dt, in->step_s);
     }
     v3 pp = v3m(g_me.x, 0, g_me.z);
     int vr = snap->vision_radius > 0 ? snap->vision_radius : 6;
     if (in->title_mode) vr = 40;
-    if (!in->title_mode) explore(snap->my_x, snap->my_y, vr);
+    if (world_is_town() && !in->title_mode) { /*home: nothing is hidden there*/
+        if (!g_explored[0][0]) { memset(g_explored, 255, sizeof(g_explored)); g_explored_version++; }
+    } else if (!in->title_mode) explore(snap->my_x, snap->my_y, vr);
     update_camera(dt, pp, in->title_mode, time);
 
     /*--- world ---*/
     int build_r = (int)fmaxf(28.0f, cam_dist * 1.6f + 6.0f);
     if (in->title_mode) build_r = 44;
-    world_update(snap->map, snap->map_version, cam_target.x, cam_target.z, build_r);
-    uint32_t wver;
-    const Mesh *wm = world_mesh(&wver);
-    out->world = wm->v;
-    out->world_count = wm->n;
-    out->world_version = wver;
-    out->world_ranges = world_ranges(&out->world_nranges);
+    world_update(snap->map, snap->map_version, cam_target.x, cam_target.z, build_r, in->quality);
+    out->chunks = world_chunks(&out->nchunks, &g_viewproj);
+    world_append_roofs(&g_dyn, pp.x, pp.z, dt);
     world_append_trans(&g_trans);
 
     /*--- emitters & particles ---*/
@@ -539,7 +559,7 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
             continue;
         }
         if (a->id != e->id) { memset(a, 0, sizeof(*a)); a->id = e->id; }
-        step_anim(a, e->x, e->y, dt, 6.0f);
+        step_anim(a, e->x, e->y, dt, 0);
         float dx = a->x - pp.x, dz = a->z - pp.z;
         float d2 = dx * dx + dz * dz;
         if (!in->title_mode && d2 > sc_vr2) continue;
@@ -753,8 +773,8 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
     memcpy(u->viewproj, g_viewproj.m, sizeof(u->viewproj));
     u->cam_pos[0] = g_eye.x; u->cam_pos[1] = g_eye.y; u->cam_pos[2] = g_eye.z; u->cam_pos[3] = (float)fmod(time, 10000.0);
     u->player_pos[0] = pp.x; u->player_pos[1] = 0; u->player_pos[2] = pp.z;
-    u->player_pos[3] = in->title_mode ? 1000.0f : (float)vr + 0.5f;
-    float amb_day[3] = {0.78f, 0.76f, 0.70f}, amb_night[3] = {0.10f, 0.12f, 0.22f};
+    u->player_pos[3] = in->title_mode || town ? 1000.0f : (float)vr + 0.5f;
+    float amb_day[3] = {0.78f, 0.76f, 0.70f}, amb_night[3] = {0.24f, 0.28f, 0.46f};
     float amb[3];
     if (town) {
         float sunset = smoothstepf(16.5f, 19.0f, hour) * (1.0f - smoothstepf(19.5f, 21.0f, hour));
@@ -763,9 +783,9 @@ void scene_frame(const FrameSnapshot *snap, const SceneInput *in, float dt, doub
     } else {
         /*deeper floors are darker and colder*/
         float depth = clampf((float)snap->my_floor / 100.0f, 0, 1);
-        amb[0] = 0.17f - depth * 0.06f; amb[1] = 0.155f - depth * 0.05f; amb[2] = 0.21f - depth * 0.04f;
+        amb[0] = 0.50f - depth * 0.10f; amb[1] = 0.49f - depth * 0.09f; amb[2] = 0.60f - depth * 0.06f;
     }
-    if (in->title_mode) { amb[0] = 0.20f; amb[1] = 0.19f; amb[2] = 0.27f; }
+    if (in->title_mode) { amb[0] = 0.40f; amb[1] = 0.40f; amb[2] = 0.52f; }
     if (in->title_mode && g_gallery) { amb[0] = 0.85f; amb[1] = 0.82f; amb[2] = 0.8f; }
     float br = in->brightness > 0 ? in->brightness : 1.0f;
     u->ambient[0] = amb[0] * br; u->ambient[1] = amb[1] * br; u->ambient[2] = amb[2] * br;

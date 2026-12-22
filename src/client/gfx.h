@@ -35,8 +35,10 @@
 
 #define GFX_MAX_LIGHTS 32
 
-/*World vertex (48 bytes).
+/*World vertex (56 bytes).
  *  layer : material layer in the texture array (textures.h, MAT_*)
+ *  layer2, blend : a second material and how much of it (0..1): the ground
+ *          melts from grass to path; the higher relief of the two wins
  *  glow  : 0..1 emissive amount (lava, crystals, eyes...)
  *  flags : bitfield as float (exact for small ints):
  *          1 = cut-away vertex (top of a wall: lowered when it hides
@@ -45,12 +47,18 @@
  *          4 = lava / flowing emissive (scrolling UV)
  *          8 = foliage (wind sway)
  *         16 = unlit (ignore lights, e.g. UI-like markers)
+ *         32 = living body (soft wrap light and a rim that lifts it off
+ *              the background)
+ *         64 = dissolve: alpha is the part of the pixels that is drawn
+ *         128 = see through: dissolves where it hides the hero
  *  col   : RGBA8 tint; alpha is used by the transparent pass*/
 typedef struct {
     float pos[3];
     float nrm[3];
     float uv[2];
     float layer;
+    float layer2;
+    float blend;
     float glow;
     float flags;
     uint8_t col[4];
@@ -61,6 +69,9 @@ typedef struct {
 #define SV_LAVA 4
 #define SV_FOLIAGE 8
 #define SV_UNLIT 16
+#define SV_BODY 32
+#define SV_DISSOLVE 64
+#define SV_FADE 128
 
 /*2D interface vertex (20 bytes). Pixel coordinates, origin top-left.
  * The colour multiplies the UI atlas sample (font coverage in alpha,
@@ -128,17 +139,23 @@ typedef struct {
     uint32_t version;
 } GfxExplored;
 
-/*Part of the world vertex buffer built from one map chunk, with its
- * bounds on the ground: shadow passes draw only what is near the light.*/
+/*One map chunk of the world. The backend keeps a vertex buffer per id and
+ * uploads it only when the version changes, so exploring never uploads the
+ * whole world again. The bounds are on the ground: the shadow passes draw
+ * only what is near the light.*/
+#define GFX_MAX_CHUNKS 400
 typedef struct {
-    uint32_t first, count;
+    int id;            /*0 .. GFX_MAX_CHUNKS-1*/
+    uint32_t version;  /*never reused, whatever the chunk*/
+    const SVert *v;
+    uint32_t count;
     float x0, z0, x1, z1;
-} GfxRange;
+    bool visible;      /*in the view of the camera*/
+} GfxChunk;
 
 typedef struct {
     bool draw_scene;
-    const SVert *world; uint32_t world_count; uint32_t world_version;
-    const GfxRange *world_ranges; uint32_t world_nranges; /*cover world[] in order*/
+    const GfxChunk *chunks; uint32_t nchunks;
     const SVert *dyn;   uint32_t dyn_count;   /*opaque, rebuilt each frame*/
     const SVert *trans; uint32_t trans_count; /*alpha blended, no depth write*/
     const SVert *add;   uint32_t add_count;   /*additive, no depth write*/
@@ -165,8 +182,9 @@ typedef struct {
     /*GLFW window hints for this API (called before glfwCreateWindow).*/
     void (*window_hints)(void);
     bool (*init)(GLFWwindow *win, bool vsync);
-    /*Material texture array: layers x (size x size) RGBA8, mipmapped.*/
-    void (*upload_materials)(const uint8_t *rgba, int size, int layers);
+    /*Material texture arrays, layers x (size x size) RGBA8, mipmapped:
+     * colour (sRGB), and surface (normal x, y, height, roughness).*/
+    void (*upload_materials)(const uint8_t *rgba, const uint8_t *surface, int size, int layers);
     void (*render)(const SceneFrame *scene, const UIFrame *ui, int fb_w, int fb_h);
     /*Read back the last presented frame as RGBA8 (top-left origin);
      * returns a malloc'ed buffer or NULL.*/

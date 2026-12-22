@@ -141,6 +141,7 @@ typedef ptrdiff_t GLintptr;
     X(void, glActiveTexture, (GLenum)) \
     X(void, glGenerateMipmap, (GLenum)) \
     X(void, glGenBuffers, (GLsizei, GLuint *)) \
+    X(void, glDeleteBuffers, (GLsizei, const GLuint *)) \
     X(void, glBindBuffer, (GLenum, GLuint)) \
     X(void, glBufferData, (GLenum, GLsizeiptr, const void *, GLenum)) \
     X(void, glBufferSubData, (GLenum, GLintptr, GLsizeiptr, const void *)) \
@@ -209,10 +210,11 @@ typedef struct {
 static GLFWwindow *g_win;
 static Prog p_scene, p_ui, p_down, p_up, p_comp, p_fxaa;
 static GLuint vao_scene, vao_ui, vao_empty;
-static GLuint vbo_world, vbo_dyn, vbo_ui, ubo_scene;
-static GLuint tex_mat, tex_atlas, tex_expl;
-static uint32_t world_ver = 0xFFFFFFFFu, atlas_ver = 0xFFFFFFFFu, expl_ver = 0xFFFFFFFFu;
-static size_t vbo_world_cap, vbo_dyn_cap, vbo_ui_cap;
+static GLuint vbo_dyn, vbo_ui, ubo_scene;
+static GLuint tex_mat, tex_surf, tex_atlas, tex_expl;
+static uint32_t atlas_ver = 0xFFFFFFFFu, expl_ver = 0xFFFFFFFFu;
+static size_t vbo_dyn_cap, vbo_ui_cap;
+static struct { GLuint vbo; uint32_t version, count; } g_chunk[GFX_MAX_CHUNKS];
 static char g_device[256];
 static RenderSettings g_rs = {GFX_AA_MSAA, true, 1.0f, 0, false};
 static int g_max_samples;
@@ -259,7 +261,7 @@ static bool link(Prog *pr, const char *vs, const char *fs) {
     glUseProgram(p);
     /*SAMPLER(binding, ...) in the shaders = texture unit on OpenGL*/
     static const struct { const char *name; int unit; } units[] = {
-        {"u_atlas", 0}, {"u_src", 0}, {"u_hdr", 0}, {"u_bloom", 1}, {"u_tex", 1}, {"u_explored", 2},
+        {"u_atlas", 0}, {"u_src", 0}, {"u_hdr", 0}, {"u_bloom", 1}, {"u_tex", 1}, {"u_explored", 2}, {"u_surf", 3},
     };
     for (size_t i = 0; i < sizeof(units) / sizeof(units[0]); i++) {
         GLint loc = glGetUniformLocation(p, units[i].name);
@@ -285,7 +287,7 @@ static void scene_attribs(void) {
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, (GLsizei)st, (void *)offsetof(SVert, uv));
     glEnableVertexAttribArray(3);
-    glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, (GLsizei)st, (void *)offsetof(SVert, layer));
+    glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, (GLsizei)st, (void *)offsetof(SVert, layer));
     glEnableVertexAttribArray(4);
     glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, (GLsizei)st, (void *)offsetof(SVert, glow));
     glEnableVertexAttribArray(5);
@@ -432,7 +434,6 @@ static bool gl_init(GLFWwindow *win, bool vsync) {
 
     glGenVertexArrays(1, &vao_scene);
     glBindVertexArray(vao_scene);
-    glGenBuffers(1, &vbo_world);
     glGenBuffers(1, &vbo_dyn);
     glGenVertexArrays(1, &vao_ui);
     glBindVertexArray(vao_ui);
@@ -448,20 +449,21 @@ static bool gl_init(GLFWwindow *win, bool vsync) {
     glBindVertexArray(0);
 
     glGenTextures(1, &tex_mat);
+    glGenTextures(1, &tex_surf);
     glGenTextures(1, &tex_atlas);
     glGenTextures(1, &tex_expl);
     glBindTexture(GL_TEXTURE_2D, tex_expl);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     return glGetError() == 0;
 }
 
-static void gl_upload_materials(const uint8_t *rgba, int size, int layers) {
-    glBindTexture(GL_TEXTURE_2D_ARRAY, tex_mat);
+static void upload_array(GLuint tex, GLenum ifmt, const uint8_t *rgba, int size, int layers) {
+    glBindTexture(GL_TEXTURE_2D_ARRAY, tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, size, size, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, (GLint)ifmt, size, size, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -469,6 +471,11 @@ static void gl_upload_materials(const uint8_t *rgba, int size, int layers) {
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
     glTexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY, 8.0f);
     glGetError(); /*anisotropy may be unsupported: ignore*/
+}
+
+static void gl_upload_materials(const uint8_t *rgba, const uint8_t *surface, int size, int layers) {
+    upload_array(tex_mat, GL_SRGB8_ALPHA8, rgba, size, layers);
+    upload_array(tex_surf, GL_RGBA8, surface, size, layers);
 }
 
 static void upload_stream(GLuint vbo, size_t *cap, const void *data, size_t bytes) {
@@ -536,6 +543,8 @@ static void draw_scene(const SceneFrame *s) {
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo_scene);
     glActiveTexture(GL_TEXTURE0 + 1);
     glBindTexture(GL_TEXTURE_2D_ARRAY, tex_mat);
+    glActiveTexture(GL_TEXTURE0 + 3);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, tex_surf);
     glActiveTexture(GL_TEXTURE0 + 2);
     glBindTexture(GL_TEXTURE_2D, tex_expl);
     if (s->explored.data && s->explored.version != expl_ver) {
@@ -551,18 +560,27 @@ static void draw_scene(const SceneFrame *s) {
     glDisable(GL_BLEND);
     float pc[16] = {0};
     push(&p_scene, pc);
-    if (s->world_version != world_ver) {
-        glBindBuffer(GL_ARRAY_BUFFER, vbo_world);
-        size_t bytes = (size_t)s->world_count * sizeof(SVert);
-        if (bytes > vbo_world_cap) vbo_world_cap = bytes + bytes / 4;
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)vbo_world_cap, NULL, GL_STATIC_DRAW);
-        if (bytes) glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, s->world);
-        world_ver = s->world_version;
-    }
-    if (s->world_count) {
-        glBindBuffer(GL_ARRAY_BUFFER, vbo_world);
+    static uint8_t used[GFX_MAX_CHUNKS];
+    memset(used, 0, sizeof(used));
+    for (uint32_t i = 0; i < s->nchunks; i++)
+        if (s->chunks[i].id >= 0 && s->chunks[i].id < GFX_MAX_CHUNKS) used[s->chunks[i].id] = 1;
+    for (int i = 0; i < GFX_MAX_CHUNKS; i++)
+        if (!used[i] && g_chunk[i].vbo) { /*left the neighbourhood*/
+            glDeleteBuffers(1, &g_chunk[i].vbo);
+            g_chunk[i].vbo = 0;
+            g_chunk[i].version = 0;
+        }
+    for (uint32_t i = 0; i < s->nchunks; i++) {
+        const GfxChunk *c = &s->chunks[i];
+        if (!c->visible || !c->count || c->id < 0 || c->id >= GFX_MAX_CHUNKS) continue;
+        if (!g_chunk[c->id].vbo) glGenBuffers(1, &g_chunk[c->id].vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, g_chunk[c->id].vbo);
+        if (g_chunk[c->id].version != c->version) {
+            g_chunk[c->id].version = c->version;
+            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)c->count * sizeof(SVert)), c->v, GL_STATIC_DRAW);
+        }
         scene_attribs();
-        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)s->world_count);
+        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)c->count);
     }
     draw_stream(s->dyn, s->dyn_count);
 

@@ -52,12 +52,71 @@ int screens_preview_spot(int *x, int *y) {
     return 1;
 }
 
+/*Developer aid: DRAGONGL_VIEW=floor[,x,y,hour,distance] shows any floor as
+ * in the game, without a server, behind an empty menu; x = -1 looks for
+ * an interesting place. With creatures=1 (sixth value) one of every kind
+ * stands around.*/
+static bool dev_view(FrameSnapshot *s) {
+    const char *v = getenv("DRAGONGL_VIEW");
+    if (!v) return false;
+    int fl = 1, x = -1, y = -1, hour = 10, zoo = 0;
+    float dist = 15;
+    sscanf(v, "%d,%d,%d,%d,%f,%d", &fl, &x, &y, &hour, &dist, &zoo);
+    static Floor f;
+    srand(7u + (unsigned)fl);
+    floor_init(&f, fl);
+    memcpy(s->map, f.map.data[0], sizeof(s->map));
+    if (x < 0) {
+        /*ground in the open with the greatest variety around*/
+        int best = -1;
+        for (int cy = 20; cy < MAP_HEIGHT - 20; cy += 3)
+            for (int cx = 20; cx < MAP_WIDTH - 20; cx += 3) {
+                if (!voxel_is_ground(s->map[cy][cx])) continue;
+                int seen[VOXEL_COUNT] = {0}, score = 0, open = 0;
+                for (int dy = -8; dy <= 8; dy++)
+                    for (int dx = -10; dx <= 10; dx++) {
+                        VoxelType t = s->map[cy + dy][cx + dx];
+                        seen[t]++;
+                        open += voxel_passable(t);
+                    }
+                for (int k = 0; k < VOXEL_COUNT; k++) score += seen[k] > 2 ? 14 : 0;
+                score -= abs(open - 210) / 6;
+                if (score > best) { best = score; x = cx; y = cy; }
+            }
+    }
+    s->map_version = 1;
+    s->my_x = x;
+    s->my_y = y;
+    s->my_floor = fl;
+    s->my_entity_id = -1;
+    s->vision_radius = fl ? 12 : 20;
+    s->movement_cooldown = 0.2f;
+    s->game_h = hour;
+    for (int k = 0; zoo && k < KIND_COUNT * 2; k++) {
+        Entity *e = &s->entities[k];
+        memset(e, 0, sizeof(*e));
+        e->active = true;
+        e->has_info = true;
+        e->id = 1000 + k;
+        e->x = x - 7 + (k % 8) * 2;
+        e->y = y - 5 + (k / 8) * 2;
+        e->hp = e->max_hp = 10;
+        e->kind = k % KIND_COUNT;
+        e->is_player = e->kind == KIND_PLAYER;
+        e->look_seed = (uint32_t)k * 2654435761u;
+        snprintf(e->username, sizeof(e->username), "Kind %d", e->kind);
+    }
+    scene_cam_zoom(dist / 15.0f);
+    return true;
+}
+
 void screens_title_snapshot_init(void) {
     /*Demo floor for the menu background: a crystal/mushroom-rich floor
      * of the real generator, without the printouts.*/
     srand(7);
     generate_procedural_dungeon(&g_demo_map, 23);
     FrameSnapshot *s = g_app.title_snap;
+    if (dev_view(s)) return;
     memcpy(s->map, g_demo_map.data[0], sizeof(s->map));
     s->map_version = 1;
     /*Centre the camera on an open area full of features*/
@@ -203,7 +262,7 @@ static void error_box(float x, float y, float w) {
 
 static void draw_title(void) {
     float W = ui_width(), H = ui_height();
-    if (getenv("DRAGONGL_GALLERY")) return; /*models only*/
+    if (getenv("DRAGONGL_GALLERY") || getenv("DRAGONGL_VIEW")) return; /*the scene only*/
     float a = clampf(g_app.screen_t * 1.5f, 0, 1);
     ui_rect_hgrad(0, 0, W * 0.55f, H, UIC(6, 4, 10, 200), UIC(6, 4, 10, 0));
     ui_rect_grad(0, 0, W, H * 0.34f, UIC(6, 4, 10, 215), UIC(6, 4, 10, 0));

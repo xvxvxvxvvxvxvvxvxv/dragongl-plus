@@ -90,6 +90,7 @@ typedef struct {
     int path_len, path_pos;
     bool traveling;            /*long auto-walk started from the map*/
     int path_target_id;        /*bump this entity at the end of the path*/
+    float step_s;           /*length of the current step*/
     double next_step_time;
     char spell_hotbar[HOTBAR_SPELLS][40];
     bool dead;

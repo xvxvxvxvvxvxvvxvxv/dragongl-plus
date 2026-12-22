@@ -50,7 +50,7 @@
 
 #define FRAMES 2
 #define MAX_SWAP_IMAGES 8
-#define MAX_GARBAGE 32
+#define MAX_GARBAGE 256
 
 #define VK_CHECK(x)                                                           \
     do {                                                                      \
@@ -146,10 +146,10 @@ static VkSampler g_samp_mat, g_samp_linear, g_samp_nearest, g_samp_shadow;
 static Frame g_frames[FRAMES];
 static uint32_t g_frame;
 
-static Image g_tex_mat, g_tex_atlas, g_tex_expl, g_tex_dummy;
-static Buffer g_world;
-static uint32_t g_world_count;
-static uint32_t world_ver = 0xFFFFFFFFu, atlas_ver = 0xFFFFFFFFu, expl_ver = 0xFFFFFFFFu;
+static Image g_tex_mat, g_tex_surf, g_tex_atlas, g_tex_expl, g_tex_dummy;
+/*the world: one device-local vertex buffer per map chunk*/
+static struct { Buffer buf; uint32_t version, count; } g_chunk[GFX_MAX_CHUNKS];
+static uint32_t atlas_ver = 0xFFFFFFFFu, expl_ver = 0xFFFFFFFFu;
 
 static bool g_shot_armed;
 static uint8_t *g_shot;
@@ -789,16 +789,17 @@ out:
 /*Descriptor set and pipeline layouts. Every pipeline has the same 64-byte
  * block of push constants (PUSH_BLOCK in shaders/common.glsl).*/
 static bool layouts_create(void) {
-    /*0 uniforms, 1 materials, 2 explored mask, 3 scene depth, 4 sun shadow, 5 torch shadow*/
-    VkDescriptorSetLayoutBinding sb[6] = {
+    /*0 uniforms, 1 materials, 2 explored mask, 3 scene depth, 4 sun shadow, 5 torch shadow, 6 material surfaces*/
+    VkDescriptorSetLayoutBinding sb[7] = {
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
         {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
         {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
         {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
         {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+        {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
     };
-    VkDescriptorSetLayoutCreateInfo dl = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 6,
+    VkDescriptorSetLayoutCreateInfo dl = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 7,
                                           .pBindings = sb};
     VK_CHECK(vkCreateDescriptorSetLayout(g_dev, &dl, NULL, &g_dsl_scene));
     VkDescriptorSetLayoutBinding ub = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
@@ -843,7 +844,7 @@ static bool pipelines_create(void) {
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SVert, pos)},
         {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SVert, nrm)},
         {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(SVert, uv)},
-        {3, 0, VK_FORMAT_R32_SFLOAT, offsetof(SVert, layer)},
+        {3, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SVert, layer)}, /*layer, layer2, blend*/
         {4, 0, VK_FORMAT_R32_SFLOAT, offsetof(SVert, glow)},
         {5, 0, VK_FORMAT_R32_SFLOAT, offsetof(SVert, flags)},
         {6, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(SVert, col)},
@@ -1080,7 +1081,7 @@ static bool vk_init(GLFWwindow *win, bool vsync) {
      * post-processing pass*/
     enum { POST_SETS = BLOOM_LEVELS * 2 + 2 + 3 };
     VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, FRAMES * 2},
-                                  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES * 11 + POST_SETS * 2}};
+                                  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES * 13 + POST_SETS * 2}};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = FRAMES * 3 + POST_SETS,
                                       .poolSizeCount = 2, .pPoolSizes = ps};
     VK_CHECK(vkCreateDescriptorPool(g_dev, &dpi, NULL, &g_dpool));
@@ -1156,21 +1157,27 @@ static bool vk_init(GLFWwindow *win, bool vsync) {
     return true;
 }
 
-static void vk_upload_materials(const uint8_t *rgba, int size, int layers) {
-    vkDeviceWaitIdle(g_dev);
-    image_destroy(&g_tex_mat);
+static bool upload_array(Image *im, VkFormat fmt, const uint8_t *rgba, int size, int layers) {
+    image_destroy(im);
     int mips = 1;
     for (int s = size; s > 1; s >>= 1) mips++;
-    if (!image_create(&g_tex_mat, size, size, layers, mips, VK_FORMAT_R8G8B8A8_SRGB,
+    if (!image_create(im, size, size, layers, mips, fmt,
                       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                       VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT))
-        return;
-    image_view_as_array(&g_tex_mat);
+        return false;
+    image_view_as_array(im);
     VkCommandBuffer cmd = one_shot_begin();
     Buffer st;
-    record_image_upload(cmd, NULL, &g_tex_mat, rgba, (size_t)size * size * 4 * layers, true, true, &st);
+    record_image_upload(cmd, NULL, im, rgba, (size_t)size * size * 4 * layers, true, true, &st);
     one_shot_end(cmd);
     buffer_destroy(&st);
+    return true;
+}
+
+static void vk_upload_materials(const uint8_t *rgba, const uint8_t *surface, int size, int layers) {
+    vkDeviceWaitIdle(g_dev);
+    if (upload_array(&g_tex_surf, VK_FORMAT_R8G8B8A8_UNORM, surface, size, layers))
+        upload_array(&g_tex_mat, VK_FORMAT_R8G8B8A8_SRGB, rgba, size, layers);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1209,7 +1216,8 @@ static bool torch_shadows_on(const SceneFrame *s) {
 static void update_descriptors(Frame *f, const SceneFrame *s) {
     VkDescriptorBufferInfo bi = {f->ubo.buf, 0, sizeof(SceneUniforms)};
     VkDescriptorImageInfo mat = {g_samp_mat, g_tex_mat.view ? g_tex_mat.view : VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkDescriptorImageInfo expl = {g_samp_nearest, g_tex_expl.view ? g_tex_expl.view : g_tex_dummy.view,
+    VkDescriptorImageInfo surf = {g_samp_mat, g_tex_surf.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorImageInfo expl = {g_samp_linear, g_tex_expl.view ? g_tex_expl.view : g_tex_dummy.view,
                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkDescriptorImageInfo atl = {g_samp_linear, g_tex_atlas.view ? g_tex_atlas.view : g_tex_dummy.view,
                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -1228,15 +1236,15 @@ static void update_descriptors(Frame *f, const SceneFrame *s) {
         vkUpdateDescriptorSets(g_dev, 1, &w, 0, NULL);
         return;
     }
-    VkWriteDescriptorSet w[13];
+    VkWriteDescriptorSet w[15];
     int n = 0;
     VkDescriptorSet sets[2] = {f->set_scene, f->set_trans};
     for (int k = 0; k < 2; k++) {
-        const VkDescriptorImageInfo *imgs[5] = {&mat, &expl, k == 0 ? &nodepth : &depth, &sun, &cube};
+        const VkDescriptorImageInfo *imgs[6] = {&mat, &expl, k == 0 ? &nodepth : &depth, &sun, &cube, &surf};
         w[n++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[k], .dstBinding = 0,
                                         .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                                         .pBufferInfo = &bi};
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 6; i++)
             w[n++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[k],
                                             .dstBinding = (uint32_t)(i + 1), .descriptorCount = 1,
                                             .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = imgs[i]};
@@ -1352,19 +1360,21 @@ static void begin_depth_only(VkCommandBuffer cmd, const Image *depth, VkImageVie
     vkCmdSetScissor(cmd, 0, 1, &sc);
 }
 
+static void draw_chunk(VkCommandBuffer cmd, const GfxChunk *c) {
+    if (c->id < 0 || c->id >= GFX_MAX_CHUNKS || !g_chunk[c->id].buf.buf || !g_chunk[c->id].count) return;
+    VkDeviceSize o = 0;
+    vkCmdBindVertexBuffers(cmd, 0, 1, &g_chunk[c->id].buf.buf, &o);
+    vkCmdDraw(cmd, g_chunk[c->id].count, 1, 0, 0);
+}
+
 /*World chunks whose bounds touch the square (cx, cz) +- r, then the
  * dynamic geometry (entities). The vertex buffers: world, then stream.*/
 static void draw_casters(Frame *f, VkCommandBuffer cmd, const SceneFrame *s, float cx, float cz, float r,
                          VkDeviceSize dyn_off, bool have_dyn) {
-    if (g_world_count && g_world.buf) {
-        VkDeviceSize o = 0;
-        vkCmdBindVertexBuffers(cmd, 0, 1, &g_world.buf, &o);
-        for (uint32_t i = 0; i < s->world_nranges; i++) {
-            const GfxRange *rg = &s->world_ranges[i];
-            if (rg->x1 < cx - r || rg->x0 > cx + r || rg->z1 < cz - r || rg->z0 > cz + r) continue;
-            if (rg->first + rg->count > g_world_count) continue;
-            vkCmdDraw(cmd, rg->count, 1, rg->first, 0);
-        }
+    for (uint32_t i = 0; i < s->nchunks; i++) {
+        const GfxChunk *c = &s->chunks[i];
+        if (c->x1 < cx - r || c->x0 > cx + r || c->z1 < cz - r || c->z0 > cz + r) continue;
+        draw_chunk(cmd, c);
     }
     if (have_dyn) {
         vkCmdBindVertexBuffers(cmd, 0, 1, &f->stream.buf, &dyn_off);
@@ -1478,14 +1488,11 @@ static void pass_opaque(Frame *f, VkCommandBuffer cmd, const SceneFrame *s) {
     begin_scene(cmd, true, false, s);
     if (g_tex_mat.view) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pl_scene, 0, 1, &f->set_scene, 0, NULL);
-        if (g_world_count && g_world.buf) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_p_opaque);
-            float pc[16] = {0};
-            vkCmdPushConstants(cmd, g_pl_scene, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 64, pc);
-            VkDeviceSize o = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &g_world.buf, &o);
-            vkCmdDraw(cmd, g_world_count, 1, 0, 0);
-        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_p_opaque);
+        float pc[16] = {0};
+        vkCmdPushConstants(cmd, g_pl_scene, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 64, pc);
+        for (uint32_t i = 0; i < s->nchunks; i++)
+            if (s->chunks[i].visible) draw_chunk(cmd, &s->chunks[i]);
         draw_scene_stream(f, cmd, g_p_opaque, 0, s->dyn, s->dyn_count);
     }
     vkCmdEndRendering(cmd);
@@ -1612,6 +1619,52 @@ static void composite_pc(const SceneFrame *s, int w, int h, bool bloom, float pc
     memcpy(pc, v, sizeof(v));
 }
 
+/*Chunks built again since they were last uploaded: one staging buffer for
+ * all of them, one device-local buffer each.*/
+static void upload_chunks(Frame *f, VkCommandBuffer cmd, const SceneFrame *s) {
+    VkDeviceSize total = 0;
+    for (uint32_t i = 0; i < s->nchunks; i++) {
+        const GfxChunk *c = &s->chunks[i];
+        if (c->id >= 0 && c->id < GFX_MAX_CHUNKS && g_chunk[c->id].version != c->version) total += (VkDeviceSize)c->count * sizeof(SVert);
+    }
+    Buffer st = {0};
+    if (total && !buffer_create(&st, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true)) return;
+    VkDeviceSize off = 0;
+    bool any = false;
+    for (uint32_t i = 0; i < s->nchunks; i++) {
+        const GfxChunk *c = &s->chunks[i];
+        if (c->id < 0 || c->id >= GFX_MAX_CHUNKS || g_chunk[c->id].version == c->version) continue;
+        g_chunk[c->id].version = c->version;
+        g_chunk[c->id].count = 0;
+        garbage_buffer(f, &g_chunk[c->id].buf);
+        VkDeviceSize bytes = (VkDeviceSize)c->count * sizeof(SVert);
+        if (!bytes || !buffer_create(&g_chunk[c->id].buf, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false))
+            continue;
+        memcpy((char *)st.map + off, c->v, (size_t)bytes);
+        VkBufferCopy cp = {off, 0, bytes};
+        vkCmdCopyBuffer(cmd, st.buf, g_chunk[c->id].buf.buf, 1, &cp);
+        g_chunk[c->id].count = c->count;
+        off += bytes;
+        any = true;
+    }
+    if (any) {
+        VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                              .dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    }
+    if (st.buf) garbage_buffer(f, &st);
+    /*chunks that left the neighbourhood*/
+    static uint8_t used[GFX_MAX_CHUNKS];
+    memset(used, 0, sizeof(used));
+    for (uint32_t i = 0; i < s->nchunks; i++)
+        if (s->chunks[i].id >= 0 && s->chunks[i].id < GFX_MAX_CHUNKS) used[s->chunks[i].id] = 1;
+    for (int i = 0; i < GFX_MAX_CHUNKS; i++)
+        if (!used[i] && g_chunk[i].buf.buf) {
+            garbage_buffer(f, &g_chunk[i].buf);
+            g_chunk[i].version = g_chunk[i].count = 0;
+        }
+}
+
 static void vk_render(const SceneFrame *s, const UIFrame *ui, int w, int h) {
     if (w <= 0 || h <= 0) return;
     VkSampleCountFlagBits want = g_rs.aa == GFX_AA_MSAA ? g_msaa_max : VK_SAMPLE_COUNT_1_BIT;
@@ -1657,30 +1710,7 @@ static void vk_render(const SceneFrame *s, const UIFrame *ui, int w, int h) {
     vkBeginCommandBuffer(cmd, &bi);
 
     /*--- uploads ---*/
-    if (s->draw_scene && s->world_version != world_ver) {
-        garbage_buffer(f, &g_world);
-        g_world_count = 0;
-        size_t bytes = (size_t)s->world_count * sizeof(SVert);
-        if (bytes) {
-            Buffer st;
-            if (buffer_create(&st, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true) &&
-                buffer_create(&g_world, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false)) {
-                memcpy(st.map, s->world, bytes);
-                VkBufferCopy c = {0, 0, bytes};
-                vkCmdCopyBuffer(cmd, st.buf, g_world.buf, 1, &c);
-                VkBufferMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-                                            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                            .dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT,
-                                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                            .buffer = g_world.buf, .size = VK_WHOLE_SIZE};
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, NULL, 1, &mb, 0, NULL);
-                g_world_count = s->world_count;
-            }
-            garbage_buffer(f, &st);
-        }
-        world_ver = s->world_version;
-    }
+    if (s->draw_scene) upload_chunks(f, cmd, s);
     if (s->draw_scene && s->explored.data && s->explored.version != expl_ver) {
         bool first = false;
         if (g_tex_expl.w != s->explored.w || g_tex_expl.h != s->explored.h) {
@@ -1872,8 +1902,10 @@ static void vk_shutdown(void) {
         if (f->acquired) vkDestroySemaphore(g_dev, f->acquired, NULL);
         memset(f, 0, sizeof(*f));
     }
-    buffer_destroy(&g_world);
+    for (int i = 0; i < GFX_MAX_CHUNKS; i++) buffer_destroy(&g_chunk[i].buf);
+    memset(g_chunk, 0, sizeof(g_chunk));
     image_destroy(&g_tex_mat);
+    image_destroy(&g_tex_surf);
     image_destroy(&g_tex_atlas);
     image_destroy(&g_tex_expl);
     image_destroy(&g_tex_dummy);
@@ -1906,8 +1938,7 @@ static void vk_shutdown(void) {
     g_dpool = VK_NULL_HANDLE;
     g_samp_mat = g_samp_linear = g_samp_nearest = g_samp_shadow = VK_NULL_HANDLE;
     g_pool = VK_NULL_HANDLE;
-    world_ver = atlas_ver = expl_ver = 0xFFFFFFFFu;
-    g_world_count = 0;
+    atlas_ver = expl_ver = 0xFFFFFFFFu;
 }
 
 static const char *vk_device_name(void) { return g_device; }

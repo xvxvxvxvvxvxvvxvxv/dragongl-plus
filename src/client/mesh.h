@@ -69,6 +69,36 @@ void mesh_limb(Mesh *m, v3 pivot, float hx, float len, float hz, m3 r, const Mat
 /*n-sided prism / pyramid: base centre b, radius rb at the base and rt
  * at the top (rt = 0 gives a cone/spike), height h along r's +Y.*/
 void mesh_prism(Mesh *m, v3 b, float rb, float rt, float h, int sides, m3 r, const Mat *mt, bool caps);
+/*--- Smooth solids: continuous normals, no visible edges ---*/
+/*Ellipsoid with half axes r, rotated by rot. seg around, rings from pole
+ * to pole.*/
+void mesh_ellipsoid(Mesh *m, v3 c, v3 r, m3 rot, const Mat *mt, int seg, int rings);
+/*Ellipsoid pushed in and out by noise (amp = part of the radius):
+ * boulders, bushes, tree crowns.*/
+void mesh_blob(Mesh *m, v3 c, v3 r, m3 rot, float amp, float freq, uint32_t seed, const Mat *mt, int seg, int rings);
+float noise3(float x, float y, float z, uint32_t seed); /*smooth, -1..1*/
+/*One cross-section of a loft: an ellipse (sq 0) to a rounded square (sq 1)
+ * with half sizes rx, rz along the unit axes ax, az, centred on c.*/
+typedef struct {
+    v3 c, ax, az;
+    float rx, rz, sq;
+    uint32_t col;    /*tint of this section*/
+    float glow;
+} LoftRing;
+#define LOFT_MAX_RINGS 40
+#define LOFT_MAX_SIDES 24
+/*Skin over n sections, in order from bottom to top (ax x az pointing down
+ * the path gives outward normals). Caps: 1 bottom, 2 top. uv: u around
+ * (urep repeats), v along the real length.*/
+void mesh_loft(Mesh *m, const LoftRing *r, int n, int sides, const Mat *mt, int caps, float urep);
+/*Tube through points p[] with radii rad[] (limbs, tails, horns, branches):
+ * a loft whose frames turn as little as possible. flat squeezes it along
+ * the side axis (1 = round).*/
+void mesh_tube(Mesh *m, const v3 *p, const float *rad, int n, int sides, v3 side, float flat, const Mat *mt, int caps);
+/*Lathe: profile (radius, height) pairs turned around +Y of rot at base.*/
+void mesh_lathe(Mesh *m, v3 base, const float (*prof)[2], int n, int sides, m3 rot, float s, const Mat *mt);
+/*Box with rounded edges (bevel).*/
+void mesh_rbox(Mesh *m, v3 c, v3 h, float bevel, m3 r, const Mat *mt);
 /*Camera-facing sprite (particles): right/up are camera axes.*/
 void mesh_billboard(Mesh *m, v3 c, float size, v3 right, v3 up, float rot, const Mat *mt);
 /*Flat horizontal decal at height y (shadows, runes).*/

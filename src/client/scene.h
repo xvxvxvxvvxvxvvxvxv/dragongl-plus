@@ -46,6 +46,7 @@ typedef struct {
     int hover_tx, hover_ty;   /*hovered tile (-1 = none)*/
     const int *path;          /*click-to-move path as x,y pairs*/
     int path_len;
+    float step_s;             /*how long the hero's current step takes*/
     /*own appearance*/
     const char *weapon_name;
     bool shield, helm, cape;
