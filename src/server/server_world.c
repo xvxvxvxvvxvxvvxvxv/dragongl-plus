@@ -771,22 +771,25 @@ static void awake_floors(const Client *clients, bool awake[MAX_FLOORS]) {
  *
  * Speed of the bestiary: 1 slow, 2 normal, 3 fast.*/
 
-/*Between two blows of the same creature.*/
-static int npc_act_interval(const NPC *n) {
-    int speed = n->template && n->template->speed > 0 ? n->template->speed : 2;
-    int ms = 2000 / speed;
-    return ms < 400 ? 400 : ms;
-}
-
 #ifndef STEP_SLOW
 #define STEP_SLOW    900
 #define STEP_NORMAL  600
 #define STEP_FAST    420
 #define STEP_FASTEST 340
 #endif
+#ifndef BLOW_MS
+#define BLOW_MS 2000
+#endif
 #ifndef WINDUP_PCT
 #define WINDUP_PCT 60
 #endif
+
+/*Between two blows of the same creature.*/
+static int npc_act_interval(const NPC *n) {
+    int speed = n->template && n->template->speed > 0 ? n->template->speed : 2;
+    int ms = BLOW_MS / speed;
+    return ms < 400 ? 400 : ms;
+}
 
 /*For one step: always slower than a character (200 ms), who can run away.*/
 static int npc_step_interval(const NPC *n) {
