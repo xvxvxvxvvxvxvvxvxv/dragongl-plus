@@ -778,11 +778,21 @@ static int npc_act_interval(const NPC *n) {
     return ms < 400 ? 400 : ms;
 }
 
+#ifndef STEP_SLOW
+#define STEP_SLOW    900
+#define STEP_NORMAL  600
+#define STEP_FAST    420
+#define STEP_FASTEST 340
+#endif
+#ifndef WINDUP_PCT
+#define WINDUP_PCT 60
+#endif
+
 /*For one step: always slower than a character (200 ms), who can run away.*/
 static int npc_step_interval(const NPC *n) {
     int speed = n->template && n->template->speed > 0 ? n->template->speed : 2;
-    static const int k_ms[] = {900, 900, 600, 420};
-    return speed < 4 ? k_ms[speed] : 340;
+    static const int k_ms[] = {STEP_SLOW, STEP_SLOW, STEP_NORMAL, STEP_FAST};
+    return speed < 4 ? k_ms[speed] : STEP_FASTEST;
 }
 
 #define THINK_WAIT_MS 150 /*in a fight but nothing to do now: look again soon*/
@@ -869,6 +879,10 @@ static void npc_live(Game *game, NPC *n, int passed_ms) {
                 n->think_ms = now + THINK_WAIT_MS;
             } else if (n->x != x || n->y != y) {
                 n->think_ms = now + npc_step_interval(n);
+                /*Whoever has just walked up draws back before it strikes: time
+                 * for the prey to see it, hit first or step away.*/
+                int64_t ready = now + npc_step_interval(n) + npc_act_interval(n) * WINDUP_PCT / 100;
+                n->act_ms = n->act_ms > ready ? n->act_ms : ready;
             } else {
                 n->think_ms = now + (ai_sees_target(game, n) ? THINK_WAIT_MS : THINK_IDLE_MS);
             }

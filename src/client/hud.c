@@ -1550,7 +1550,7 @@ const char *hud_context_action(int *icon) {
     if (trap) { g_ctx_kind = CA_TRAP; *icon = ICON_HAND; return "Disarm the trap"; }
     if (s->my_floor == 0 && crystal) { g_ctx_kind = CA_STATUE; *icon = ICON_GEM; return "Restore your spells at the crystal"; }
     if (s->my_floor == 0 && water && s->hp < s->max_hp) { g_ctx_kind = CA_FOUNTAIN; *icon = ICON_HEART; return "Drink and heal at the fountain"; }
-    if (s->my_floor > 0 && s->max_hp > 0 && s->hp * 10 < s->max_hp * 3) { g_ctx_kind = CA_PRAY; *icon = ICON_SUN; return "Pray for healing"; }
+    if (s->my_floor > 0 && s->max_hp > 0 && s->hp * 10 < s->max_hp * 3 && g_my_xp >= 100) { g_ctx_kind = CA_PRAY; *icon = ICON_SUN; return "Pray for healing (costs 100 experience)"; }
     return NULL;
 }
 

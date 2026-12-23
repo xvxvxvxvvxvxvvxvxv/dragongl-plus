@@ -602,6 +602,28 @@ int test_real_time(void) {
     CHECK(first_ms >= 0 && first_ms <= 600, "the first blow after %d ms", first_ms);
     CHECK(blows >= 3000 / pace - 1, "%d blows in 3 s", blows);
 
+    /* A creature that walks up does not strike on arrival: there is time to
+     * see it, hit first or step away. */
+    g_game.world->floors[FLOOR].entity_grid[foe->y][foe->x] = 0;
+    foe->x = CX + 3;
+    g_game.world->floors[FLOOR].entity_grid[CY][CX + 3] = foe->entity_id;
+    foe->act_ms = foe->think_ms = 0;
+    rules_force_d20(20);
+    int near_ms = -1, hit_ms = -1;
+    for (int ms = 0; ms < 8000 && hit_ms < 0; ms += 5) {
+        int hp = c->hp;
+        world_advance(&g_game, 5);
+        if (near_ms < 0 && abs(foe->x - c->x) <= 1 && abs(foe->y - c->y) <= 1) {
+            near_ms = ms;
+        }
+        if (c->hp < hp) {
+            hit_ms = ms;
+        }
+    }
+    rules_force_d20(0);
+    CHECK(near_ms >= 0 && hit_ms >= 0, "it never came (%d) or never struck (%d)", near_ms, hit_ms);
+    CHECK(hit_ms - near_ms >= 600, "it struck %d ms after it came near", hit_ms - near_ms);
+
     /* A condition of 5 rounds lasts a second, in small steps or in one. */
     afflict(c, "Blinded", 5);
     int gone_ms = -1;
