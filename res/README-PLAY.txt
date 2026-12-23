@@ -15,7 +15,7 @@ inside the executable. You only need a graphics driver with OpenGL 3.3 or
 Vulkan 1.3 (any PC from the last ~12 years).
 
 PLAY SOLO
-  Title screen -> "Play Solo" -> create a hero -> "Begin the Descent".
+  Title screen -> "Play Solo" -> create a hero -> "Start the adventure".
   The game starts a private world on your computer automatically.
   Your heroes and worlds are saved in:
     Windows : %APPDATA%\DragonGL\solo
@@ -32,11 +32,18 @@ PLAY WITH FRIENDS
   The connection is encrypted. The first time, the game remembers the
   server's certificate fingerprint (the server writes it in its log).
 
+YOUR FIRST GAME
+  Follow the golden arrow on the ground and the box on the right side of the
+  screen: they show you how to walk, trade, go down and fight. Press V to
+  walk where the arrow points and F to do what the box at the bottom says.
+  Up to level 3 you keep everything if you fall.
+
 CONTROLS (all of them are also listed in game: press F1 or H)
   Left click        move / attack / talk / pick up      Right drag   rotate camera
   WASD / arrows     move (relative to the camera)        Q / E        rotate camera
   Mouse wheel       zoom (Home: reset camera)            Space        attack target
-  F                 interact (doors, merchants, stairs)  G            pick up
+  F                 interact (merchants, stairs...)      G            pick up
+  V                 walk where the golden arrow points
   I / C / K / M     inventory / character / spells / map
   1-4               belt potions                         5-0          spell hotbar
   Enter             chat & commands                      Tab          next target
@@ -61,10 +68,16 @@ Non serve installare nulla: gioco, musiche e font sono dentro l'eseguibile.
 Basta un driver grafico con OpenGL 3.3 o Vulkan 1.3.
 
 GIOCARE IN SOLITARIO
-  Schermata iniziale -> "Play Solo" -> crea un eroe -> "Begin the Descent".
+  Schermata iniziale -> "Play Solo" -> crea un eroe -> "Start the adventure".
   Il gioco avvia da solo un mondo privato sul tuo computer. Salvataggi in:
     Windows : %APPDATA%\DragonGL\solo
     Linux   : ~/.config/dragongl/solo
+
+LA PRIMA PARTITA
+  Segui la freccia dorata a terra e il riquadro a destra dello schermo: ti
+  insegnano a camminare, comprare, scendere e combattere. Con V vai dove
+  indica la freccia, con F fai quello che dice il riquadro in basso.
+  Fino al livello 3, se cadi non perdi nulla.
 
 GIOCARE CON GLI AMICI
   Un giocatore avvia il server:

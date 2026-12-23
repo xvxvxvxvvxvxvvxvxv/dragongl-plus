@@ -143,7 +143,8 @@ enum {
     GEV_LEVEL_UP,        /*value = new level*/
     GEV_GOLD,            /*value = gold gained*/
     GEV_PICKUP,          /*picked up an item*/
-    GEV_PLAYER_DIED,     /*the receiving player died and respawned*/
+    GEV_PLAYER_DIED,     /*the receiving player died and respawned; value: the floor
+                          * of the tombstone at x,y, 0 = the belongings were kept*/
     GEV_TRAP,            /*a trap fired at (x,y)*/
     GEV_TRADE,           /*buy/sell completed*/
     GEV_HEAL,            /*dst healed (value = amount)*/

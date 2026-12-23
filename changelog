@@ -1,3 +1,33 @@
+* Wed Dec 23 2026 DragonGL+ - 2026.12.23.01
+- REAL TIME: the server has no global tick any more. Every creature and
+  character has its own clocks, and what one does is sent the moment it
+  happens. The client shows a step when the key goes down and draws every
+  movement continuously. Rounds stay as the unit of the data (200 ms); what
+  the players read is in seconds and minutes.
+- GRAPHICS: a new world. Smooth walls, shores and floors that blend into one
+  another instead of blocks, new water, lava, trees, grass, houses, temples
+  and furnishings; every hero and creature is a smooth, jointed model that
+  wears the clothes of its class and walks, strikes and falls. OpenGL and
+  Vulkan draw the same world, Vulkan with sun shadows and ambient occlusion.
+  Dungeon floors are brighter.
+- FIRST STEPS: a guide of seven steps for a new hero, a golden arrow on the
+  ground, V to walk where it points (or to explore until a monster or the
+  stairs come in sight), and a box that says what to do now.
+  Hero creation is one page: six ways to play, six looks, a name; every
+  race and class is behind "More peoples and classes".
+- INTERFACE: signs over the shops; healing potions first, then the cheapest;
+  spells ready on the bar, with icons of what they do; keys on the buttons;
+  F takes the stairs next to you; help pages rewritten in plain words.
+- HEROES: the best ability roll goes where the class needs it, the next to
+  Constitution. Everybody starts with two healing potions and carries 25 kg
+  more before slowing down.
+- DEATH: up to level 3 a hero who falls keeps everything. After that the
+  arrow leads back to the tombstone and F takes the things back.
+- VILLAGE: nobody slips in the square any more.
+- FIX (client): obsidian and gold veins were drawn as walls and refused by
+  click-to-walk, although the server lets everybody walk on them. Every
+  floor has rooms paved with obsidian.
+
 * Tue Dec 22 2026 DragonGL+ - 2026.12.22.01
 - PROGRESSION: the XP of a mined gold vein or crystal and of a disarmed
   trap did not raise the level, even past the threshold: the level-up

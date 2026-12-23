@@ -397,7 +397,117 @@ bool app_travel_to(int tx, int ty) {
     return true;
 }
 
-void app_walk_to(int tx, int ty) {
+void app_stairs_here(void) {
+    static uint8_t occ[MAP_WIDTH * MAP_HEIGHT];
+    const FrameSnapshot *s = g_app.snap;
+    build_occupancy(occ);
+    static const int D[4][2] = {{0, 1}, {1, 0}, {-1, 0}, {0, -1}};
+    for (int d = 0; d < 4; d++) {
+        int x = s->my_x + D[d][0], y = s->my_y + D[d][1];
+        if (x < 0 || y < 0 || x >= MAP_WIDTH || y >= MAP_HEIGHT || occ[y * MAP_WIDTH + x]) continue;
+        TileType t = s->map[y][x];
+        if (!tile_walkable(t) || t == VOXEL_TRAP || t == VOXEL_LAVA) continue;
+        g_app.traveling = false;
+        g_app.path_target_id = 0;
+        g_app.path[0] = x;
+        g_app.path[1] = y;
+        g_app.path[2] = s->my_x;
+        g_app.path[3] = s->my_y;
+        g_app.path_len = 2;
+        g_app.path_pos = 0;
+        return;
+    }
+}
+
+static void cancel_auto(void) {
+    g_app.path_len = 0;
+    g_app.path_target_id = 0;
+    g_app.traveling = false;
+    g_app.exploring = false;
+}
+
+/*The nearest known ground that touches the dark, by a flood from the hero
+ * over what it has seen: no lava, traps or stairs. A path to it, or 0.*/
+static int plan_frontier(void) {
+    static uint8_t occ[MAP_WIDTH * MAP_HEIGHT];
+    static int from[MAP_WIDTH * MAP_HEIGHT], queue[MAP_WIDTH * MAP_HEIGHT];
+    const FrameSnapshot *s = g_app.snap;
+    const uint8_t *ex = scene_explored();
+    build_occupancy(occ);
+    for (int i = 0; i < MAP_WIDTH * MAP_HEIGHT; i++) from[i] = -1;
+    int start = s->my_y * MAP_WIDTH + s->my_x, head = 0, tail = 0, goal = -1;
+    from[start] = start;
+    queue[tail++] = start;
+    static const int D[8][2] = {{0, 1}, {1, 0}, {0, -1}, {-1, 0}, {1, 1}, {1, -1}, {-1, -1}, {-1, 1}};
+    while (head < tail && goal < 0) {
+        int at = queue[head++], x = at % MAP_WIDTH, y = at / MAP_WIDTH;
+        if (x < 1 || y < 1 || x >= MAP_WIDTH - 1 || y >= MAP_HEIGHT - 1) continue;
+        for (int d = 0; d < 8 && at != start; d++)
+            if (!ex[at + D[d][1] * MAP_WIDTH + D[d][0]]) { goal = at; break; }
+        for (int d = 0; d < 8 && goal < 0; d++) {
+            int n = at + D[d][1] * MAP_WIDTH + D[d][0];
+            TileType t = s->map[y + D[d][1]][x + D[d][0]];
+            if (from[n] >= 0 || !ex[n] || occ[n] || !tile_walkable(t) || t == VOXEL_LAVA || t == VOXEL_TRAP ||
+                t == VOXEL_STAIRS_DOWN || t == VOXEL_STAIRS_UP) continue;
+            if (d >= 4 && (!tile_walkable(s->map[y][x + D[d][0]]) || !tile_walkable(s->map[y + D[d][1]][x]))) continue;
+            from[n] = at;
+            queue[tail++] = n;
+        }
+    }
+    if (goal < 0) return 0;
+    int len = 0;
+    for (int at = goal; at != start; at = from[at]) len++;
+    const int max = (int)(sizeof(g_app.path) / sizeof(g_app.path[0]) / 2);
+    int skip = len > max ? len - max : 0, k = len;
+    for (int at = goal; at != start; at = from[at]) {
+        k--;
+        if (k >= len - skip) continue;
+        g_app.path[k * 2] = at % MAP_WIDTH;
+        g_app.path[k * 2 + 1] = at / MAP_WIDTH;
+    }
+    g_app.path_len = len - skip;
+    g_app.path_pos = 0;
+    return g_app.path_len;
+}
+
+void app_explore(void) {
+    g_app.traveling = false;
+    g_app.path_target_id = 0;
+    g_app.exploring = plan_frontier() > 0;
+    if (!g_app.exploring) ui_toast("Everything within reach has been explored. Open the map (M) to look for a way.", COL_TEXT_DIM);
+}
+
+/*Each frame while exploring: the next leg, or the reason to stop.*/
+static void explore_step(void) {
+    static int floor;
+    static bool had_target;
+    if (!g_app.exploring) {
+        floor = g_app.snap->my_floor;
+        int x, y;
+        had_target = guide_target(&x, &y) && scene_tile_explored(x, y);
+        return;
+    }
+    int x, y;
+    bool target = guide_target(&x, &y) && scene_tile_explored(x, y);
+    if (g_app.snap->my_floor != floor) {
+        g_app.exploring = false;
+    } else if (hostile_in_sight(7)) {
+        cancel_auto();
+        ui_toast("A monster is near! Click it to fight, or walk away.", UIC(255, 140, 100, 255));
+    } else if (target && !had_target) {
+        cancel_auto();
+        ui_toast("Found! Follow the golden arrow, or press V again.", COL_GOLD);
+    } else if (g_app.path_len == 0 && plan_frontier() == 0) {
+        app_explore();
+    }
+}
+
+bool app_walk_to(int tx, int ty) {
+    if (tx == g_app.snap->my_x && ty == g_app.snap->my_y) {
+        TileType t = g_app.snap->map[ty][tx];
+        if (t == VOXEL_STAIRS_DOWN || t == VOXEL_STAIRS_UP) app_stairs_here();
+        return true;
+    }
     int id = 0;
     for (int i = 0; i < CLIENT_MAX_ENTITIES; i++) {
         const Entity *e = &g_app.snap->entities[i];
@@ -405,21 +515,15 @@ void app_walk_to(int tx, int ty) {
     }
     g_app.traveling = false;
     g_app.path_target_id = 0;
-    if (!plan_path(tx, ty, id != 0) && !plan_path(tx, ty, true)) {
-        ui_toast("No way through from here.", COL_TEXT_DIM);
-        return;
-    }
+    g_app.exploring = false;
+    if (!plan_path(tx, ty, id != 0) && !plan_path(tx, ty, true)) return false;
     g_app.path_target_id = id;
     if (id) g_app.target_id = id;
-}
-
-static void cancel_auto(void) {
-    g_app.path_len = 0;
-    g_app.path_target_id = 0;
-    g_app.traveling = false;
+    return true;
 }
 
 static void click_world(void) {
+    g_app.exploring = false;
     g_app.traveling = false;
     int id = g_app.hover_id;
     const Entity *e = find_entity(id);
@@ -601,6 +705,7 @@ static void game_controls(void) {
 
     if (typing) return;
     keyboard_movement();
+    explore_step();
     follow_path();
 
     if (key_hit(GLFW_KEY_Q)) scene_cam_orbit(MX_PI / 4.0f, 0);

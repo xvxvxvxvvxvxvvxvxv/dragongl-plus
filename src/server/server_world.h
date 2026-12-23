@@ -33,7 +33,8 @@ void player_dies(Game *game, Client *c, const char *how);
 /*A death by a blow, a spell or a trap (by: what killed): the combat log
  * and the server log record it, the bones stay, the character wakes up in
  * town. The caller tells the player.*/
-void player_killed(Game *game, Client *c, const char *by);
+bool player_killed(Game *game, Client *c, const char *by); /*true: kept everything*/
+const char *death_words(bool spared);
 
 /*Hour and minute of the game day (1 round = 1 game minute).*/
 void get_game_time(Game *game, int *h, int *m);

@@ -32,6 +32,8 @@ void guide_draw(float x, float y, float w);
 bool guide_target(int *x, int *y);
 void guide_go(void);                     /*walk to the target*/
 void guide_restart(void);
+/*Where the hero's belongings lie since the last fall; false = nowhere.*/
+bool guide_tomb(int *x, int *y, int *floor);
 bool guide_running(void);                /*still in the first steps*/
 
 #endif

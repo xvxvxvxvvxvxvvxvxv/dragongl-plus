@@ -51,6 +51,7 @@ static int g_from_x, g_from_y;
 static float g_look_yaw;
 static bool g_look_armed, g_walk_armed;
 static char g_owner[32];
+static int g_tomb_x, g_tomb_y, g_tomb_floor; /*floor 0 = no tombstone*/
 
 static void guide_path(char *out, size_t cap) {
     char dir[900];
@@ -63,7 +64,7 @@ static void guide_save(void) {
     guide_path(p, sizeof(p));
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "%u\n", g_done);
+    fprintf(f, "%u %d %d %d\n", g_done, g_tomb_floor, g_tomb_x, g_tomb_y);
     fclose(f);
 }
 
@@ -72,6 +73,7 @@ void guide_begin(bool new_hero) {
     g_walk_armed = g_look_armed = false;
     g_last_done = -1;
     g_done = ST_ALL;
+    g_tomb_floor = 0;
     if (new_hero) {
         g_done = 0;
         guide_save();
@@ -81,7 +83,10 @@ void guide_begin(bool new_hero) {
     guide_path(p, sizeof(p));
     FILE *f = fopen(p, "r");
     if (!f) return; /*a hero from before the guide knows the ropes*/
-    if (fscanf(f, "%u", &g_done) != 1) g_done = ST_ALL;
+    if (fscanf(f, "%u %d %d %d", &g_done, &g_tomb_floor, &g_tomb_x, &g_tomb_y) != 4) {
+        g_done = ST_ALL;
+        g_tomb_floor = 0;
+    }
     fclose(f);
     g_done &= ST_ALL;
 }
@@ -92,6 +97,14 @@ void guide_restart(void) {
     g_walk_armed = g_look_armed = false;
     g_settings.show_hints = true;
     guide_save();
+}
+
+bool guide_tomb(int *x, int *y, int *floor) {
+    if (g_tomb_floor <= 0) return false;
+    if (x) *x = g_tomb_x;
+    if (y) *y = g_tomb_y;
+    if (floor) *floor = g_tomb_floor;
+    return true;
 }
 
 bool guide_running(void) { return g_settings.show_hints && g_done != ST_ALL; }
@@ -119,13 +132,36 @@ void guide_event(const ClientEvent *e) {
     if (e->kind == CEV_SHOP_OPEN) complete(ST_SHOP);
     else if (e->kind == CEV_FLOOR_CHANGE && e->value > 0) {
         /*whoever is down here has seen the village*/
-        for (int i = ST_BAG; i <= ST_STAIRS; i++) complete(i);
+        for (int i = 0; i <= ST_STAIRS; i++) complete(i);
         if (e->value > 1) complete(ST_DEEPER);
     } else if (e->kind == CEV_SERVER && e->ev.type == GEV_KILL && e->ev.src_id == g_app.snap->my_entity_id)
         complete(ST_FIGHT);
+    else if (e->kind == CEV_SERVER && e->ev.type == GEV_PLAYER_DIED && e->ev.dst_id == g_app.snap->my_entity_id) {
+        g_tomb_floor = e->ev.value;
+        g_tomb_x = e->ev.x;
+        g_tomb_y = e->ev.y;
+        guide_save();
+    }
+}
+
+/*The tombstone is gone once the hero stands where it was and sees none.*/
+static void watch_tomb(void) {
+    const FrameSnapshot *s = g_app.snap;
+    static double since;
+    bool here = g_tomb_floor > 0 && s->my_floor == g_tomb_floor && abs(s->my_x - g_tomb_x) <= 3 && abs(s->my_y - g_tomb_y) <= 3;
+    for (int i = 0; here && i < CLIENT_MAX_ENTITIES; i++) {
+        const Entity *e = &s->entities[i];
+        if (e->active && e->is_tombstone && abs(e->x - g_tomb_x) <= 1 && abs(e->y - g_tomb_y) <= 1) here = false;
+    }
+    if (!here) since = g_app.time;
+    else if (g_app.time - since > 1.5) {
+        g_tomb_floor = 0;
+        guide_save();
+    }
 }
 
 static void watch(void) {
+    watch_tomb();
     const FrameSnapshot *s = g_app.snap;
     int st = current();
     if (st == ST_WALK) {
@@ -170,11 +206,18 @@ static bool nearest_foe(int *x, int *y) {
     return best < 1 << 30;
 }
 
+
 static bool guardian_alive(int f) { return f > 0 && f % 10 == 0 && !(g_bosses_defeated & (1u << (f / 10 - 1))); }
 
 bool guide_target(int *x, int *y) {
     if (!g_settings.show_hints || g_app.dead) return false;
     int st = current(), f = g_app.snap->my_floor;
+    if (g_tomb_floor > 0 && f == g_tomb_floor) {
+        *x = g_tomb_x;
+        *y = g_tomb_y;
+        return true;
+    }
+    if (g_tomb_floor > f && !guardian_alive(f)) return stairs_down(x, y);
     if (st == ST_SHOP && f == 0) {
         CityBuilding b = city_building(1); /*The Bubbling Cauldron: potions*/
         *x = b.x + b.size / 2;
@@ -190,8 +233,9 @@ bool guide_target(int *x, int *y) {
 
 void guide_go(void) {
     int x, y;
-    if (!guide_target(&x, &y)) return;
-    app_walk_to(x, y);
+    if (guide_target(&x, &y) && app_walk_to(x, y)) return;
+    if (g_app.snap->my_floor > 0) app_explore();
+    else ui_toast("Nowhere to go right now.", COL_TEXT_DIM);
 }
 
 /*What to do now, once the first steps are behind.*/
@@ -218,6 +262,12 @@ void guide_draw(float x, float y, float w) {
         title = "Heal before you fight on";
         if (slot >= 0) snprintf(line, sizeof(line), "Press ^8%d^0 to drink the healing potion on your belt.", slot + 1);
         else snprintf(line, sizeof(line), "No potion on your belt. Press ^8F^0 to pray when your health is very low, press ^8R^0 to rest, or go back up to the village.");
+    } else if (g_tomb_floor > 0) {
+        snprintf(head, sizeof(head), "Get your things back");
+        if (s->my_floor == g_tomb_floor)
+            snprintf(line, sizeof(line), "Your tombstone is on this floor and your ghost guards it. Get next to the ghost and press ^8F^0.");
+        else snprintf(line, sizeof(line), "Your things lie on ^8floor %d^0, where you fell. They wait there for one day.", g_tomb_floor);
+        st = -1;
     } else if (st >= 0) {
         int n = 0;
         for (int i = 0; i < ST_COUNT; i++) n += (g_done >> i) & 1;
@@ -229,7 +279,8 @@ void guide_draw(float x, float y, float w) {
         objective(line, sizeof(line));
     }
     int tx, ty;
-    bool go = !hurt && guide_target(&tx, &ty) && (abs(tx - s->my_x) > 2 || abs(ty - s->my_y) > 2);
+    bool there = !hurt && guide_target(&tx, &ty) && scene_tile_explored(tx, ty) && (abs(tx - s->my_x) > 2 || abs(ty - s->my_y) > 2 || (tx == s->my_x && ty == s->my_y));
+    bool go = there || (!hurt && s->my_floor > 0 && g_settings.show_hints);
     float th = ui_text_wrap_height(FONT_BODY, 16, w - 28, line, 21);
     float h = 36 + (title ? 26 : 0) + th + (st >= 0 && !hurt ? 18 : 6) + (go ? 40 : 0);
     ui_block(x, y, w, h);
@@ -251,7 +302,7 @@ void guide_draw(float x, float y, float w) {
     ui_text_wrap(FONT_BODY, 16, x + 14, cy, w - 28, line, COL_TEXT_DIM, 21);
     cy += th;
     if (go) {
-        if (ui_button("Take me there  (V)", x + 14, cy + 6, w - 28, 30, BTN_NORMAL)) guide_go();
+        if (ui_button(g_app.exploring ? "Exploring... (any key stops)" : there ? "Take me there  (V)" : "Explore for me  (V)", x + 14, cy + 6, w - 28, 30, BTN_NORMAL)) guide_go();
         cy += 40;
     }
     if (st >= 0 && !hurt)

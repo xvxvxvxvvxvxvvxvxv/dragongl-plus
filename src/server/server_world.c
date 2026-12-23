@@ -237,25 +237,38 @@ static void update_global_event(Game *game, Client *clients) {
     }
 }
 
-void player_killed(Game *game, Client *c, const char *by) {
+/*DragonGL+: what the dead hear, by whether they kept their belongings.*/
+const char *death_words(bool spared) {
+    return spared ? "[SYSTEM] You died! The Arcane has returned you to town with all your things: it "
+                    "watches over the young."
+                  : "[SYSTEM] You died! The Arcane has returned you to town without your equipment!";
+}
+
+/*The bones stay where the character fell, unless it is young enough for
+ * mercy (MERCY_LEVEL); then it wakes up in town. True if it was spared.
+ * The event tells the floor of the tombstone, 0 if there is none.*/
+static bool leave_bones(Game *game, Client *c) {
+    bool spared = c->level <= MERCY_LEVEL;
+    plus_event(c, GEV_PLAYER_DIED, 0, c->entity_id, spared ? 0 : c->floor_id, c->x, c->y);
+    if (!spared) {
+        save_bones(game, c);
+    }
+    player_respawn_town(game, c);
+    return spared;
+}
+
+bool player_killed(Game *game, Client *c, const char *by) {
     c->hp = 0;
     clog_death(c->username, by, c->floor_id);
     server_log("DEATH", "%s was killed by %s on floor %d (%d,%d).", c->username, by, c->floor_id,
                c->x, c->y);
-    plus_event(c, GEV_PLAYER_DIED, 0, c->entity_id, 0, c->x, c->y); /*DragonGL+*/
-    save_bones(game, c);
-    player_respawn_town(game, c);
+    return leave_bones(game, c);
 }
 
-/*A death by hunger or by a condition: the bones stay, the character
- * wakes up in town.*/
+/*A death by hunger or by a condition.*/
 void player_dies(Game *game, Client *c, const char *how) {
     server_log("DEATH", "%s %s.", c->username, how);
-    plus_event(c, GEV_PLAYER_DIED, 0, c->entity_id, 0, c->x, c->y); /*DragonGL+*/
-    save_bones(game, c);
-    player_respawn_town(game, c);
-    send_text_to_client(
-        c->sock, "[SYSTEM] You died! The Arcane has returned you to town without your equipment!");
+    send_text_to_client(c->sock, "%s", death_words(leave_bones(game, c)));
 }
 
 /*Removes the condition from the player; false if he did not have it.*/

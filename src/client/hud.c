@@ -1076,7 +1076,7 @@ static const char *HELP_TEXT[] = {
     "^85.  Come back^0  to the village when your bag is full or you are badly hurt: a blue circle marks the stairs up. "
     "The fountain there heals you for free, and the shops buy what you found.\n\n"
     "^8Follow the arrow^0\n"
-    "The golden arrow at your feet points where to go next, and the box on the right says why. Press ^8V^0 to walk there by yourself.\n\n"
+    "The golden arrow at your feet points where to go next, and the box on the right says why. Press ^8V^0 to walk there; when the way is not known yet, ^8V^0 explores for you and stops when a monster comes near.\n\n"
     "^8If you fall^0\n"
     "You wake up in the village. Your equipment stays where you fell, under a tombstone: go back and pick it up.\n\n"
     "^8One key to remember^0\n"
@@ -1496,7 +1496,7 @@ static void draw_hotbar(void) {
 
 /*--- context action ---*/
 static int g_ctx_kind;
-enum { CA_NONE, CA_MERCHANT, CA_FOUNTAIN, CA_STATUE, CA_TRAP, CA_PRAY, CA_LOOT, CA_STAIRS };
+enum { CA_NONE, CA_MERCHANT, CA_FOUNTAIN, CA_STATUE, CA_TRAP, CA_PRAY, CA_LOOT, CA_STAIRS, CA_TOMB };
 static int g_ctx_target, g_ctx_dx, g_ctx_dy;
 
 const char *hud_context_action(int *icon) {
@@ -1512,6 +1512,12 @@ const char *hud_context_action(int *icon) {
             g_ctx_kind = CA_MERCHANT; g_ctx_target = e->id; *icon = ICON_COIN;
             return label;
         }
+        int tx, ty, tf;
+        if (guide_tomb(&tx, &ty, &tf) && tf == s->my_floor && strncmp(e->username, "Ghost of ", 9) == 0 &&
+            strcmp(e->username + 9, g_my_name) == 0) {
+            g_ctx_kind = CA_TOMB; *icon = ICON_BAG;
+            return "Take your things back from your ghost";
+        }
         if (e->kind == KIND_CHEST || e->kind == KIND_GOLD) {
             snprintf(label, sizeof(label), e->kind == KIND_CHEST ? "Open the chest" : "Collect the gold");
             g_ctx_kind = CA_LOOT; g_ctx_target = e->id; *icon = ICON_CHEST;
@@ -1521,7 +1527,7 @@ const char *hud_context_action(int *icon) {
     for (int dy = -1; dy <= 1; dy++)
         for (int dx = -1; dx <= 1; dx++) {
             int x = px + dx, y = py + dy;
-            if ((!dx && !dy) || x < 0 || y < 0 || x >= MAP_WIDTH || y >= MAP_HEIGHT) continue;
+            if (x < 0 || y < 0 || x >= MAP_WIDTH || y >= MAP_HEIGHT) continue;
             TileType t = s->map[y][x];
             if (t != VOXEL_STAIRS_DOWN && t != VOXEL_STAIRS_UP) continue;
             bool down = t == VOXEL_STAIRS_DOWN;
@@ -1560,7 +1566,11 @@ void hud_do_context_action(void) {
             if (e->active && e->id == g_ctx_target) { client_send_move(e->x - s->my_x, e->y - s->my_y); break; }
         }
         break;
-    case CA_STAIRS: client_send_move(g_ctx_dx, g_ctx_dy); break;
+    case CA_TOMB: app_send("retrieve"); break;
+    case CA_STAIRS:
+        if (g_ctx_dx || g_ctx_dy) client_send_move(g_ctx_dx, g_ctx_dy);
+        else app_stairs_here();
+        break;
     case CA_FOUNTAIN: app_send("fountain"); audio_sfx(SFX_HEAL, 0.5f, 0); break;
     case CA_STATUE: app_send("statue"); audio_sfx(SFX_SPELL, 0.5f, 0); break;
     case CA_TRAP: app_send("disarm"); break;
@@ -1891,8 +1901,11 @@ static void draw_death(void) {
     ui_block(0, 0, W, H);
     ui_text_outline(FONT_TITLE, 84, W * 0.5f, H * 0.3f, "YOU HAVE FALLEN", ui_alpha(UIC(220, 50, 40, 255), a), UIC(0, 0, 0, (int)(220 * a)), ALIGN_CENTER);
     ui_text_wrap(FONT_BODY, 20, W * 0.5f - 360, H * 0.3f + 120, 720,
-                 "The Arcane carries your spirit back to the village. Your equipment stays where you fell, "
-                 "marked by a tombstone: return to it to recover your belongings.", ui_alpha(COL_TEXT, a), 26);
+                 guide_tomb(NULL, NULL, NULL)
+                     ? "You wake up in the village. Your things stay where you fell, under a tombstone: "
+                       "follow the golden arrow back to them. Buy a weapon first if you can."
+                     : "You wake up in the village with all your things: up to level 3 a fall costs you nothing. "
+                       "Buy healing potions, and drink one before your health runs low.", ui_alpha(COL_TEXT, a), 26);
     if (t > 1.5f && ui_button("Rise again", W * 0.5f - 110, H * 0.3f + 230, 220, 50, BTN_PRIMARY)) {
         g_app.dead = false;
         audio_sfx(SFX_HEAL, 0.8f, 0);

@@ -192,6 +192,13 @@ bool rules_roll_attack_detailed(int bonus, int ac, bool advantage, bool disadvan
 bool rules_roll_save(int modifier, int dc, bool advantage, bool disadvantage, int *out_roll);
 int rules_calculate_damage(int raw_damage, DamageModifier dmg_mod);
 
+/*DragonGL+: up to this level a hero who falls wakes up in the village with
+ * everything still on; from the next one on the belongings stay behind under
+ * a tombstone.*/
+#ifndef MERCY_LEVEL
+#define MERCY_LEVEL 3
+#endif
+
 /*DragonGL+: a time span in words ("0.8 seconds", "12 seconds", "26 minutes"),
  * for the messages of the server. Returns buf.*/
 const char *duration_text(char *buf, size_t cap, long long ms);

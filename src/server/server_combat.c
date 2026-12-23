@@ -707,10 +707,10 @@ void perform_attack_npc(NPC *n, Client *c, Game *game) {
         /*Wear: 3% of the hits received cost the armour a point.*/
         wear_item(c, &c->slot_body, 3, "armor");
         if (c->hp <= 0) {
-            player_killed(game, c, npc_name(n));
+            bool spared = player_killed(game, c, npc_name(n));
             send_text_to_client(
                 c->sock,
-                "[SYSTEM] You died! The Arcane has returned you to town without your equipment!");
+                "%s", death_words(spared));
         }
     } else {
         clog_attack(npc_name(n), c->username, roll_v, n_bonus, p_ac, false, false, 0);

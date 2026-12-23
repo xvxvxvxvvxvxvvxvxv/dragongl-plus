@@ -746,10 +746,10 @@ AINodeStatus ai_mage_behavior(Game *game, NPC *npc, Client *clients, int num_cli
                                 "[COMBAT] The missiles strike you for %d force damage! (HP: %d/%d)",
                                 dmg, target->hp > 0 ? target->hp : 0, target->max_hp);
             if (target->hp <= 0) {
-                player_killed(game, target, npc_name(npc));
+                bool spared = player_killed(game, target, npc_name(npc));
                 send_text_to_client(
                     target->sock,
-                    "[SYSTEM] You died! The Arcane has returned you to town without your equipment!");
+                    "%s", death_words(spared));
             }
             npc->spell_slots[1]--;
             return AI_SUCCESS;
