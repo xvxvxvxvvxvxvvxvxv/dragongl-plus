@@ -98,3 +98,8 @@ add_test(NAME protocol_plus COMMAND test_protocol_plus)
 # (DragonGL+: the tests of the upstream Vulkan client -- command line,
 # HUD theme, VFX pools and GPU mesh generation -- are not built: the
 # DragonGL+ client has its own UI, effects and renderers.)
+
+# No undefined arithmetic in the shaders (black squares on real cards).
+add_test(NAME shader_rules
+    COMMAND ${CMAKE_COMMAND} -DSHADERS=${CMAKE_CURRENT_SOURCE_DIR}/../shaders
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/shader_rules.cmake)

@@ -12,7 +12,7 @@ PUSH_BLOCK;
 LOC(0) in vec2 v_uv;
 layout(location = 0) out vec4 o_col;
 
-vec3 tap(vec2 o) { return texture(u_src, v_uv + o * pc.p0.xy).rgb; }
+vec3 tap(vec2 o) { return finite(texture(u_src, v_uv + o * pc.p0.xy).rgb); }
 vec3 prefilter(vec3 c) {
     float br = max(c.r, max(c.g, c.b));
     float knee = pc.p0.w * pc.p1.x;

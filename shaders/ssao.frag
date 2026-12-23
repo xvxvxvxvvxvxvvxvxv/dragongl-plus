@@ -30,7 +30,7 @@ void main() {
     vec3 py = world_at(v_uv + vec2(0, t.y)) - P, ny = P - world_at(v_uv - vec2(0, t.y));
     vec3 dx = dot(px, px) < dot(nx, nx) ? px : nx;
     vec3 dy = dot(py, py) < dot(ny, ny) ? py : ny;
-    vec3 N = normalize(cross(dy, dx));
+    vec3 N = safe_dir(cross(dy, dx), pc.cam.xyz - P);
     if (dot(N, pc.cam.xyz - P) < 0.0) N = -N;
     float dist = length(pc.cam.xyz - P);
     float radius_px = pc.params.z * pc.cam.w / dist;

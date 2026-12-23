@@ -1,3 +1,10 @@
+* Wed Dec 23 2026 DragonGL+ - 2026.12.23.02
+- FIX (client): black bars and squares over heroes, creatures and scenery on
+  real graphics cards, with OpenGL and with Vulkan. On rough surfaces turned
+  away from the light the shader asked for pow(0, 0), which those cards
+  answer with "not a number", and bloom spread each such pixel into black
+  squares. Every such operation is guarded now, and a test keeps it so.
+
 * Wed Dec 23 2026 DragonGL+ - 2026.12.23.01
 - REAL TIME: the server has no global tick any more. Every creature and
   character has its own clocks, and what one does is sent the moment it

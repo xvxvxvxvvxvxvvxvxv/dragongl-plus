@@ -18,8 +18,8 @@ vec3 aces(vec3 x) { // Narkowicz's fit of the ACES filmic curve
 }
 
 void main() {
-    vec3 c = texture(u_hdr, v_uv).rgb;
-    if (pc.p2.w > 0.5) c += texture(u_bloom, v_uv).rgb * pc.p2.x;
+    vec3 c = finite(texture(u_hdr, v_uv).rgb);
+    if (pc.p2.w > 0.5) c += finite(texture(u_bloom, v_uv).rgb) * pc.p2.x;
     c *= pc.p1.w * pc.p3.rgb;
     c = to_srgb(aces(c));
     float l = luma(c);
