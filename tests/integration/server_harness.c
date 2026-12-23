@@ -1332,6 +1332,7 @@ static const TestCase k_tests[] = {
     {"global_event", test_global_event},
     {"world_respawns", test_world_respawns},
     {"real_time", test_real_time},
+    {"monsters_go_home", test_monsters_go_home},
     {"monster_minds", test_monster_minds},
     {"dm_reports", test_dm_reports},
     {"starting_gear", test_starting_gear},

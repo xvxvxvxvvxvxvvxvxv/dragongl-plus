@@ -113,7 +113,7 @@ foreach(t use_items books_and_lore equipment level_up_and_train merchant_service
     add_test(NAME ${t} COMMAND server_harness ${t} WORKING_DIRECTORY "${DGL_WORK}")
 endforeach()
 # Rounds of the world, monsters' minds, DM reports, gear (harness_rounds.c).
-foreach(t player_rounds global_event world_respawns real_time monster_minds dm_reports starting_gear)
+foreach(t player_rounds global_event world_respawns real_time monsters_go_home monster_minds dm_reports starting_gear)
     add_test(NAME ${t} COMMAND server_harness ${t} WORKING_DIRECTORY "${DGL_WORK}")
 endforeach()
 # Spells of exploration and support, allies, invisibility (harness_magic.c).

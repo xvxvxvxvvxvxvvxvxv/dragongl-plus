@@ -640,3 +640,37 @@ int test_real_time(void) {
           g_game.total_turns - turns);
     return 0;
 }
+
+/* A pack that chased somebody to the stairs does not wait there for good:
+ * ten seconds after the last one has left it is back in its place, with
+ * its wounds. */
+int test_monsters_go_home(void) {
+    hx_reset_world();
+    Client *c = hero(0, "runner", FLOOR, CX, CY);
+    CHECK(c != NULL, "no player");
+    g_game.event.type = 0;
+    c->max_hp = c->hp = 100000;
+    NPC *foe = monster(10, NULL, FLOOR, CX + 5, CY);
+    foe->respawn_timer = 0;
+    foe->max_hp = 50;
+    foe->hp = 20;
+    ai_attach_behavior(foe);
+    world_advance(&g_game, 4000);
+    CHECK(abs(foe->x - CX) <= 1 && foe->hp > 0, "it did not come: x %d", foe->x);
+    int x = foe->x;
+    g_game.world->floors[FLOOR].entity_grid[c->y][c->x] = 0;
+    c->floor_id = 0;
+    for (int ms = 0; ms < 5000; ms += 200) {
+        world_advance(&g_game, 200);
+    }
+    CHECK(foe->x == x, "it went home after 5 s already");
+    for (int ms = 0; ms < 7000; ms += 200) {
+        world_advance(&g_game, 200);
+    }
+    CHECK(foe->x == CX + 5 && foe->y == CY, "still at (%d,%d) after 12 s", foe->x, foe->y);
+    CHECK(foe->hp == 20, "its wounds healed: %d", foe->hp);
+    const Floor *fl = &g_game.world->floors[FLOOR];
+    CHECK(fl->entity_grid[CY][x] == 0 && fl->entity_grid[CY][CX + 5] == foe->entity_id,
+          "the grid did not follow it");
+    return 0;
+}

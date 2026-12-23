@@ -812,6 +812,30 @@ static void npc_start_clocks(const Game *game, NPC *n, int passed_ms) {
     n->act_ms = n->think_ms;
 }
 
+/*Everybody has left the floor: after a while a creature goes back to its
+ * own place, so that a pack does not wait at the stairs for whoever went
+ * home to heal. Its wounds stay.*/
+#define GO_HOME_MS 10000
+
+static void npc_go_home(Game *game, NPC *n) {
+    if (n->is_ghost || npc_is_ally(n) || n->archetype == ARCH_MERCHANT ||
+        n->archetype == ARCH_TREASURE || n->archetype == ARCH_GOLD ||
+        (n->x == n->spawn_x && n->y == n->spawn_y) || !game->world) {
+        return;
+    }
+    Floor *fl = &game->world->floors[n->floor_id];
+    if (!tile_free(fl, n->spawn_x, n->spawn_y)) {
+        return; /*somebody lies there: the next time*/
+    }
+    if (n->x >= 0 && n->x < MAP_WIDTH && n->y >= 0 && n->y < MAP_HEIGHT &&
+        fl->entity_grid[n->y][n->x] == n->entity_id) {
+        fl->entity_grid[n->y][n->x] = 0;
+    }
+    n->x = n->spawn_x;
+    n->y = n->spawn_y;
+    fl->entity_grid[n->y][n->x] = n->entity_id;
+}
+
 /*What only slot order can do, once per calendar round for every NPC of the
  * world: merchants restock, dead monsters count down to their respawn. On
  * a floor without visitors nothing else happens.*/
@@ -830,7 +854,12 @@ static void npc_calendar(Game *game, NPC *n, const bool awake[MAX_FLOORS]) {
         return;
     }
     if (n->floor_id < 0 || n->floor_id >= MAX_FLOORS || !awake[n->floor_id]) {
-        n->beat_ms = 0; /*asleep: the clocks start again when it wakes up*/
+        if (n->beat_ms != 0) {
+            n->beat_ms = 0; /*asleep: the clocks start again when it wakes up*/
+            n->think_ms = game->clock_ms + GO_HOME_MS;
+        } else if (n->floor_id >= 0 && n->floor_id < MAX_FLOORS && n->think_ms <= game->clock_ms) {
+            npc_go_home(game, n);
+        }
         /*An ally counts its rounds even where it sleeps: it ends when its
          * character has left the floor.*/
         if (npc_is_ally(n)) {
