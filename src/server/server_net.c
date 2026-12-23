@@ -624,18 +624,21 @@ static void send_nearby_players(Game *game, Client *c, int c_idx, int r2) {
     }
 }
 
+/*How far a client is told about entities (broadcast_nearby_entities).*/
+static int perception_radius(Client *c) {
+    int radius = get_vision_radius(c) + 32;
+    if (radius < 48) {
+        radius = 48;
+    }
+    return radius > 64 ? 64 : radius;
+}
+
 /*Sends the player what he can plausibly perceive: the entities within
  * the vision radius + 32 tiles (48 to 64). Sending the whole floor cost
  * ~450 KB per step on a full one, and the client discards what is beyond
  * its view anyway.*/
 void broadcast_nearby_entities(Client *c, Game *game) {
-    int radius = get_vision_radius(c) + 32;
-    if (radius < 48) {
-        radius = 48;
-    }
-    if (radius > 64) {
-        radius = 64;
-    }
+    int radius = perception_radius(c);
     int c_idx = (int)(c - game->clients); /*c is always a member of game->clients*/
     if (c_idx < 0 || c_idx >= MAX_CLIENTS) {
         return;
@@ -644,6 +647,65 @@ void broadcast_nearby_entities(Client *c, Game *game) {
     send_nearby_npcs(c, c_idx, game, radius * radius);
     send_nearby_tombstones(game, c, radius * radius);
     send_nearby_players(game, c, c_idx, radius * radius);
+}
+
+void push_npc_changes(Game *game, bool (*wants)(const Client *)) {
+    /*The clients to tell, floor by floor.*/
+    int watcher[MAX_CLIENTS], n_watchers = 0;
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        const Client *c = &game->clients[i];
+        if (c->active && c->authenticated && c->floor_id >= 0 && c->floor_id < MAX_FLOORS &&
+            wants(c)) {
+            watcher[n_watchers++] = i;
+        }
+    }
+    static int changed[MAX_NPCS];
+    bool done[MAX_FLOORS] = {false};
+    for (int w = 0; w < n_watchers; w++) {
+        int f = game->clients[watcher[w]].floor_id;
+        if (done[f]) {
+            continue;
+        }
+        done[f] = true;
+        int n_changed = 0;
+        FloorIter walk = floor_iter(game, f);
+        for (int i; (i = floor_iter_next(&walk)) >= 0;) {
+            NPC *n = &game->npcs[i];
+            if (n->x != n->sent_x || n->y != n->sent_y || n->hp != n->sent_hp) {
+                n->sent_x = n->x;
+                n->sent_y = n->y;
+                n->sent_hp = n->hp;
+                changed[n_changed++] = i;
+            }
+        }
+        for (int v = w; v < n_watchers && n_changed > 0; v++) {
+            Client *c = &game->clients[watcher[v]];
+            if (c->floor_id != f) {
+                continue;
+            }
+            int r = perception_radius(c);
+            client_seen_maybe_reset(watcher[v], f);
+            EntityUpdateRec recs[BATCH_ENTITY_CAP];
+            int nrec = 0;
+            for (int k = 0; k < n_changed; k++) {
+                const NPC *n = &game->npcs[changed[k]];
+                if (!within(n->x, n->y, c, r * r)) {
+                    continue;
+                }
+                if (!client_seen_test(watcher[v], changed[k])) {
+                    send_full_npc_state(game, c->sock, n);
+                    client_seen_set(watcher[v], changed[k]);
+                    continue;
+                }
+                if (nrec >= BATCH_ENTITY_CAP) {
+                    flush_entity_batch(c->sock, recs, nrec);
+                    nrec = 0;
+                }
+                recs[nrec++] = (EntityUpdateRec){n->entity_id, n->x, n->y, n->hp};
+            }
+            flush_entity_batch(c->sock, recs, nrec);
+        }
+    }
 }
 
 void notify_player_left_floor(Game *game, Client *c, int old_floor) {

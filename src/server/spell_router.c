@@ -338,8 +338,8 @@ static bool handle_summon_elemental(SpellContext *ctx) {
 
     send_text_to_client(c->sock, "[MAGIC] %s: a %s materializes from the ethereal plane!",
                         ctx->sp->name, elem_name);
-    send_text_to_client(c->sock, "  > The entity (HP:%d AC:%d) fights for you for %d rounds.",
-                        elem_hp, elem_ac, slot->ai_ctx.state_timer);
+    send_text_to_client(c->sock, "  > The entity (HP:%d AC:%d) fights for you for %s.",
+                        elem_hp, elem_ac, BEATS_TEXT(slot->ai_ctx.state_timer));
 
     server_log("MAGIC", "%s summons %s (ID:%d) at (%d,%d) floor %d.", c->username, elem_name,
                slot->entity_id, sx, sy, c->floor_id);
@@ -478,8 +478,8 @@ static bool handle_charm_person(SpellContext *ctx) {
     }
     tgt->ai_ctx.current_target_id = -1;
     mind_effect(tgt, condition_to_name(COND_CHARMED), ctx->sp->effect.rounds);
-    send_text_to_client(c->sock, "[MAGIC] %s: %s gazes at you dreamily... charmed for %d rounds.",
-                        ctx->sp->name, npc_name(tgt), ctx->sp->effect.rounds);
+    send_text_to_client(c->sock, "[MAGIC] %s: %s gazes at you dreamily... charmed for %s.",
+                        ctx->sp->name, npc_name(tgt), BEATS_TEXT(ctx->sp->effect.rounds));
     server_log("MAGIC", "%s charms %s (ID:%d) with %s.", c->username, npc_name(tgt), tgt->entity_id,
                ctx->sp->name);
     return true;
@@ -509,9 +509,9 @@ static bool handle_dominate_monster(SpellContext *ctx) {
     mind_effect(tgt, "Dominated", ctx->sp->effect.rounds);
     snprintf(tgt->custom_name, sizeof(tgt->custom_name), "[DOMINATED] %s",
              tgt->template ? tgt->template->name : "Creature");
-    send_text_to_client(c->sock, "[MAGIC] %s: %s's mind yields to your will for %d rounds!",
+    send_text_to_client(c->sock, "[MAGIC] %s: %s's mind yields to your will for %s!",
                         ctx->sp->name, tgt->template ? tgt->template->name : "the creature",
-                        ctx->sp->effect.rounds);
+                        BEATS_TEXT(ctx->sp->effect.rounds));
     return true;
 }
 
@@ -595,8 +595,8 @@ static bool handle_invisibility(SpellContext *ctx) {
     /* Check if already invisible */
     for (int i = 0; i < c->effect_count; i++) {
         if (strcmp(c->effects[i].name, condition_to_name(COND_INVISIBLE)) == 0) {
-            send_text_to_client(c->sock, "[MAGIC] You are already invisible (%d rounds remaining).",
-                                c->effects[i].duration_rounds);
+            send_text_to_client(c->sock, "[MAGIC] You are already invisible (%s left).",
+                                BEATS_TEXT(c->effects[i].duration_rounds));
             return true;
         }
     }
@@ -610,8 +610,8 @@ static bool handle_invisibility(SpellContext *ctx) {
     send_text_to_client(c->sock, "[MAGIC] %s: Your body dissolves into the air!", sp->name);
     send_text_to_client(
         c->sock,
-        "  > You are invisible for %d rounds. Attacking or casting spells will end the effect.",
-        invis_fx.duration_rounds);
+        "  > You are invisible for %s. Attacking or casting spells will end the effect.",
+        BEATS_TEXT(invis_fx.duration_rounds));
 
     return true;
 }

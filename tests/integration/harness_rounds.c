@@ -505,6 +505,172 @@ int test_starting_gear(void) {
             CHECK(it->is_identified && it->blessing == BLESS_NORMAL && it->stack_count == 1,
                   "class %s: %s", CLASSES[k].name, item_database[it->template_idx].name);
         }
+        /* DragonGL+: two healing potions on the belt, nobody overloaded, the
+         * best roll where the class needs it and the next in Constitution. */
+        int potions = 0;
+        for (int b = 0; b < MAX_BELT; b++) {
+            potions += c->belt[b].template_idx >= 0 &&
+                       !strcmp(item_database[c->belt[b].template_idx].name, "Potion of Healing");
+        }
+        CHECK(potions == 2, "class %s starts with %d potions", CLASSES[k].name, potions);
+        int roll[6] = {7, 9, 5, 16, 3, 14};
+        gift_scores(roll, c->class_id);
+        CHECK(roll[2] == 14, "class %s: constitution %d", CLASSES[k].name, roll[2]);
+        int sum = 0, best = 0;
+        for (int i = 0; i < 6; i++) {
+            sum += roll[i];
+            best = roll[i] > roll[best] ? i : best;
+        }
+        static const int k_key[CLASS_COUNT] = {
+            [CLASS_BARBARIAN] = 0, [CLASS_BARD] = 5,     [CLASS_CLERIC] = 4,  [CLASS_DRUID] = 4,
+            [CLASS_FIGHTER] = 0,   [CLASS_MONK] = 1,     [CLASS_PALADIN] = 0, [CLASS_RANGER] = 1,
+            [CLASS_ROGUE] = 1,     [CLASS_SORCERER] = 5, [CLASS_WARLOCK] = 5, [CLASS_WIZARD] = 3,
+        };
+        CHECK(sum == 54 && roll[best] == 16 && best == k_key[k], "class %s: best score in %d",
+              CLASSES[k].name, best);
+        for (int b = 0; b < MAX_BELT; b++) {
+            c->belt[b].template_idx = -1;
+        }
     }
+    return 0;
+}
+
+/* Real time: every creature follows its own clocks. A pack does not step at
+ * the same moment, a creature strikes as soon as it has walked up, its blows
+ * keep their pace however finely the time passes, and each round of a
+ * condition is counted once. */
+int test_real_time(void) {
+    enum { PACK = 6 };
+    hx_reset_world();
+    Client *c = hero(0, "runner", FLOOR, CX, CY);
+    CHECK(c != NULL, "no player");
+    g_game.event.type = 0;
+    c->max_hp = c->hp = 100000;
+    NPC *pack[PACK];
+    for (int i = 0; i < PACK; i++) {
+        pack[i] = monster(10 + i, NULL, FLOOR, CX + 5, CY - 3 + i);
+        pack[i]->respawn_timer = 0;
+        ai_attach_behavior(pack[i]);
+    }
+    int moments = 0, moves = 0;
+    for (int ms = 0; ms < 1500; ms += 5) {
+        int x[PACK], y[PACK], now = 0;
+        for (int i = 0; i < PACK; i++) {
+            x[i] = pack[i]->x;
+            y[i] = pack[i]->y;
+        }
+        world_advance(&g_game, 5);
+        for (int i = 0; i < PACK; i++) {
+            now += x[i] != pack[i]->x || y[i] != pack[i]->y;
+        }
+        moves += now;
+        moments += now > 0;
+    }
+    CHECK(moves >= 2 * PACK, "only %d steps in 1.5 s", moves);
+    CHECK(moments > moves / 2, "%d steps in %d moments: the pack marches in step", moves, moments);
+    for (int i = 1; i < PACK; i++) {
+        npc_set_active(&g_game, pack[i], false);
+        g_game.world->floors[FLOOR].entity_grid[pack[i]->y][pack[i]->x] = 0;
+        pack[i]->respawn_timer = -1;
+    }
+
+    /* Three seconds next to a creature: its first blow at once, the others
+     * at the pace of its speed (2000 ms / speed). */
+    NPC *foe = pack[0];
+    g_game.world->floors[FLOOR].entity_grid[foe->y][foe->x] = 0;
+    foe->x = CX + 1;
+    foe->y = CY;
+    g_game.world->floors[FLOOR].entity_grid[CY][CX + 1] = foe->entity_id;
+    foe->act_ms = 0;
+    rules_force_d20(20);
+    int pace = 2000 / (foe->template && foe->template->speed > 0 ? foe->template->speed : 2);
+    int blows = 0, first_ms = -1, last_ms = -1;
+    for (int ms = 0; ms < 3000; ms += 5) {
+        int hp = c->hp;
+        world_advance(&g_game, 5);
+        if (c->hp < hp) {
+            blows++;
+            CHECK(last_ms < 0 || abs(ms - last_ms - pace) <= 10, "%d ms between two blows, not %d",
+                  ms - last_ms, pace);
+            last_ms = ms;
+            if (first_ms < 0) {
+                first_ms = ms;
+            }
+        }
+    }
+    rules_force_d20(0);
+    CHECK(first_ms >= 0 && first_ms <= 600, "the first blow after %d ms", first_ms);
+    CHECK(blows >= 3000 / pace - 1, "%d blows in 3 s", blows);
+
+    /* A creature that walks up does not strike on arrival: there is time to
+     * see it, hit first or step away. */
+    g_game.world->floors[FLOOR].entity_grid[foe->y][foe->x] = 0;
+    foe->x = CX + 3;
+    g_game.world->floors[FLOOR].entity_grid[CY][CX + 3] = foe->entity_id;
+    foe->act_ms = foe->think_ms = 0;
+    rules_force_d20(20);
+    int near_ms = -1, hit_ms = -1;
+    for (int ms = 0; ms < 8000 && hit_ms < 0; ms += 5) {
+        int hp = c->hp;
+        world_advance(&g_game, 5);
+        if (near_ms < 0 && abs(foe->x - c->x) <= 1 && abs(foe->y - c->y) <= 1) {
+            near_ms = ms;
+        }
+        if (c->hp < hp) {
+            hit_ms = ms;
+        }
+    }
+    rules_force_d20(0);
+    CHECK(near_ms >= 0 && hit_ms >= 0, "it never came (%d) or never struck (%d)", near_ms, hit_ms);
+    CHECK(hit_ms - near_ms >= 600, "it struck %d ms after it came near", hit_ms - near_ms);
+
+    /* A condition of 5 rounds lasts a second, in small steps or in one. */
+    afflict(c, "Blinded", 5);
+    int gone_ms = -1;
+    for (int ms = 5; ms <= 2000 && gone_ms < 0; ms += 5) {
+        world_advance(&g_game, 5);
+        if (!has(c->effects, c->effect_count, "Blinded")) {
+            gone_ms = ms;
+        }
+    }
+    CHECK(gone_ms > 800 && gone_ms <= 1000, "5 rounds took %d ms", gone_ms);
+    int turns = g_game.total_turns;
+    world_advance(&g_game, 1000);
+    CHECK(g_game.total_turns == turns + 5, "%d rounds of the calendar in 1 s",
+          g_game.total_turns - turns);
+    return 0;
+}
+
+/* A pack that chased somebody to the stairs does not wait there for good:
+ * ten seconds after the last one has left it is back in its place, with
+ * its wounds. */
+int test_monsters_go_home(void) {
+    hx_reset_world();
+    Client *c = hero(0, "runner", FLOOR, CX, CY);
+    CHECK(c != NULL, "no player");
+    g_game.event.type = 0;
+    c->max_hp = c->hp = 100000;
+    NPC *foe = monster(10, NULL, FLOOR, CX + 5, CY);
+    foe->respawn_timer = 0;
+    foe->max_hp = 50;
+    foe->hp = 20;
+    ai_attach_behavior(foe);
+    world_advance(&g_game, 4000);
+    CHECK(abs(foe->x - CX) <= 1 && foe->hp > 0, "it did not come: x %d", foe->x);
+    int x = foe->x;
+    g_game.world->floors[FLOOR].entity_grid[c->y][c->x] = 0;
+    c->floor_id = 0;
+    for (int ms = 0; ms < 5000; ms += 200) {
+        world_advance(&g_game, 200);
+    }
+    CHECK(foe->x == x, "it went home after 5 s already");
+    for (int ms = 0; ms < 7000; ms += 200) {
+        world_advance(&g_game, 200);
+    }
+    CHECK(foe->x == CX + 5 && foe->y == CY, "still at (%d,%d) after 12 s", foe->x, foe->y);
+    CHECK(foe->hp == 20, "its wounds healed: %d", foe->hp);
+    const Floor *fl = &g_game.world->floors[FLOOR];
+    CHECK(fl->entity_grid[CY][x] == 0 && fl->entity_grid[CY][CX + 5] == foe->entity_id,
+          "the grid did not follow it");
     return 0;
 }

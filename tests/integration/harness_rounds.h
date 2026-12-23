@@ -13,6 +13,8 @@
 int test_player_rounds(void);
 int test_global_event(void);
 int test_world_respawns(void);
+int test_real_time(void);
+int test_monsters_go_home(void);
 int test_monster_minds(void);
 int test_dm_reports(void);
 int test_starting_gear(void);

@@ -26,6 +26,7 @@
  * which handler sees which command.
  */
 
+#include "server_conn.h"
 #include "server_plus.h"
 #include "strnum.h"
 #include "server_cmd.h"
@@ -637,12 +638,16 @@ bool cmd_talk(Client *c, const char *cmd, Game *game) {
         send_text_to_client(c->sock, "[SYSTEM] There is no merchant next to you.");
         return true;
     }
+    if (conn_sock_is_plus(c->sock)) { /*DragonGL+: the window shows the rest*/
+        send_text_to_client(c->sock, "[%s] Welcome!", npc_shop_any(&game->pools, m)->shop_name);
+        plus_open_shop(game, c, m);
+        return true;
+    }
     send_text_to_client(c->sock,
                         "[%s] Welcome! Commands: 'list', 'browse <n>', 'buy <n>', 'sell <n>',"
                         " 'haggle buy/sell', 'identify [n]', 'repair [name]', 'uncurse', 'cure'.",
                         npc_shop_any(&game->pools, m)->shop_name);
     print_merchant_inventory(c, npc_shop_any(&game->pools, m));
-    plus_open_shop(game, c, m); /*DragonGL+: the shop window*/
     return true;
 }
 
@@ -693,12 +698,10 @@ void print_merchant_inventory(Client *c, const MerchantData *shop) {
             strcpy(type_info, "Amulet");
         } else if (it->category == ITEM_LIGHT_SOURCE) {
             strcpy(type_info, "Light");
-            snprintf(stat_info, sizeof(stat_info), "%d turns",
-                     it->max_durability > 0 ? it->max_durability : 100);
+            beats_text(stat_info, sizeof(stat_info), it->max_durability > 0 ? it->max_durability : 100);
         } else if (it->category == ITEM_FUEL) {
             strcpy(type_info, "Fuel");
-            snprintf(stat_info, sizeof(stat_info), "%d turns",
-                     it->duration_turns > 0 ? it->duration_turns : 300);
+            beats_text(stat_info, sizeof(stat_info), it->duration_turns > 0 ? it->duration_turns : 300);
         }
 
         if (it->str_bonus > 0 || it->dex_bonus > 0 || it->con_bonus > 0 || it->int_bonus > 0 ||

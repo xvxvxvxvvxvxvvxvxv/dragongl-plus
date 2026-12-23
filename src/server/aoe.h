@@ -58,6 +58,7 @@ typedef struct {
     int cx, cy;
     int floor_id;
     int rounds_left;
+    int64_t beat_ms; /*its next round (world clock)*/
     const SpellTemplate *spell;
     SpellCaster caster; /*the caster's numbers at cast time*/
     char owner[32];     /*caster's username: kills by the cloud credit him*/
@@ -67,8 +68,8 @@ void aoe_init_clouds(Game *game);
 /*A new cloud of sp at (cx, cy); false when all MAX_CLOUDS are in use.*/
 bool aoe_spawn_cloud(Game *game, const SpellTemplate *sp, const SpellCaster *caster,
                      const char *owner, int floor_id, int cx, int cy);
-/*One round of every cloud: its effect on the NPCs inside, then the
- * countdown.*/
+/*Every cloud whose own round is due: its effect on the NPCs inside, then
+ * the countdown.*/
 void aoe_update_clouds(Game *game, Client *clients, int client_count);
 
 #endif /* AOE_H */

@@ -17,6 +17,7 @@
 void plus_reset(const Game *game, const Client *c);
 /* Send what changed for c (inventory, spellbook, progress, open shop). */
 void plus_sync_client(Game *game, Client *c);
+/* Every pass of the main loop: what changed since the last one, to everyone. */
 void plus_sync_all(Game *game);
 /* Open (and send) the shop window of merchant for c. */
 void plus_open_shop(Game *game, Client *c, const NPC *merchant);

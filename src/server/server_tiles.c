@@ -201,7 +201,7 @@ void client_track_explored_floor(Client *c) {
 void check_tile_events(Client *c, Game *game) {
     VoxelType vt = game->world->floors[c->floor_id].map.data[0][c->y][c->x];
     // --- EVENTI AMBIENTALI ---
-    if (vt == VOXEL_ICE) {
+    if (vt == VOXEL_ICE && c->floor_id > 0) { /*DragonGL+: the square of the village is safe*/
         /*Slippery ground (ice, not water): Prone for 1 round.*/
         if (c->effect_count < MAX_EFFECTS_PER_ENTITY) {
             c->effects[c->effect_count] =

@@ -16,18 +16,28 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-
-/*World mesh: the voxel map turned into textured, ambient-occluded,
- * light-emitting geometry.
+/*World mesh: the tile map turned into a continuous landscape.
  *
- * The 300x300 map is split in 16x16 chunks. A chunk is (re)built only
- * when one of its tiles (or a neighbour's) changed; the chunks around
- * the camera are concatenated into the static world buffer whose
- * version tells the backend when to re-upload it. Each chunk also
- * records its light sources (lava, crystals, mushrooms, torches,
- * stairs) and particle emitters, gathered every frame near the player.*/
+ * Tiles are samples, not blocks. "How solid", "how much water" and "which
+ * ground" are read between the tiles with a quadratic B-spline, so walls
+ * run in curves, pools have shores and one ground melts into the next. A
+ * straight wall still stands exactly on the edge of its tiles: what looks
+ * free can be walked on.
+ *
+ *   ground   a quad per tile, 4x4 where something changes, with two
+ *            materials blended by their relief (scene.frag)
+ *   walls    marching triangles over the 4x4 grid: every piece of contour
+ *            is raised along a profile (footing, wall, coping), rock is
+ *            pushed about by noise
+ *   props    scene_props.c, chosen by a hash of the tile
+ *
+ * The 300x300 map is split in 16x16 chunks. A chunk is built only when one
+ * of its tiles (or a neighbour's) changed, and has a version that tells the
+ * backend when to upload it again. Each chunk also records its lights and
+ * particle emitters, gathered every frame near the player.*/
 
 #include "scene_internal.h"
+#include "scene_props.h"
 #include "textures.h"
 #include <stdlib.h>
 #include <string.h>
@@ -35,10 +45,10 @@
 #define CH 16
 #define NCX ((MAP_WIDTH + CH - 1) / CH)
 #define NCY ((MAP_HEIGHT + CH - 1) / CH)
-#define WALL_H 1.5f
-#define ROCK_H 1.9f
+_Static_assert(NCX * NCY <= GFX_MAX_CHUNKS, "one GfxChunk per map chunk");
 #define MAX_CHUNK_LIGHTS 48
 #define MAX_CHUNK_EMIT 96
+#define SURF_Y (-0.07f)   /*surface of water and lava*/
 
 typedef struct {
     Mesh opaque;
@@ -49,61 +59,55 @@ typedef struct {
     int nlights;
     bool built;
     bool dirty;
-    bool empty; /*no visible tile at all*/
+    uint32_t version;
+    float x0, z0, x1, z1, y1; /*bounds of the opaque mesh*/
 } Chunk;
 
 static Chunk g_chunks[NCY][NCX];
 static TileType g_built_map[MAP_HEIGHT][MAP_WIDTH];
 static uint32_t g_built_version;
 static bool g_town;
-static Mesh g_world;
-static uint32_t g_world_version = 1;
+static int g_quality = 2;
+static uint32_t g_version;
+static GfxChunk g_list[NCX * NCY];
+static uint32_t g_nlist;
 static int g_vis_cx0 = -1, g_vis_cy0, g_vis_cx1, g_vis_cy1;
 
 static const TileType (*M)[MAP_WIDTH];
 
-/*Village shop doors: the server turns them into walls at night (shops
- * closed). Same placement rule as the server (update_city_doors / map.c):
- * the client draws a CLOSED door there instead of a block of wall.*/
-static uint8_t g_shop_door[MAP_HEIGHT][MAP_WIDTH];
-static bool g_shop_doors_init;
+/*--- The buildings of the village (map_city.c) ---*/
+#define MAX_BLD 32
+static uint8_t g_bld[MAP_HEIGHT][MAP_WIDTH]; /*index + 1*/
+static float g_roof_alpha[MAX_BLD];
+static bool g_bld_init;
 
-static void init_shop_doors(void) {
-    if (g_shop_doors_init) return;
-    g_shop_doors_init = true;
-    int cx = MAP_CENTER_X, cy = MAP_CENTER_Y;
-    for (int i = 0; i < 11; i++) {
-        float angle = ((float)i * (360.0f / 11.0f)) * (3.14159265358979f / 180.0f);
-        int sx = cx + (int)(cosf(angle) * 26.0f), sy = cy + (int)(sinf(angle) * 26.0f);
-        int dx = cx - sx, dy = cy - sy, tx = sx, ty = sy;
-        if (abs(dx) > abs(dy)) tx = dx > 0 ? sx + 4 : sx - 4;
-        else ty = dy > 0 ? sy + 4 : sy - 4;
-        if (tx >= 0 && ty >= 0 && tx < MAP_WIDTH && ty < MAP_HEIGHT) g_shop_door[ty][tx] = 1;
+static void init_buildings(void) {
+    if (g_bld_init) return;
+    g_bld_init = true;
+    for (int i = 0; i < city_building_count() && i < MAX_BLD; i++) {
+        CityBuilding b = city_building(i);
+        g_roof_alpha[i] = 1;
+        for (int y = b.y; y < b.y + b.size; y++)
+            for (int x = b.x; x < b.x + b.size; x++)
+                if (x >= 0 && y >= 0 && x < MAP_WIDTH && y < MAP_HEIGHT) g_bld[y][x] = (uint8_t)(i + 1);
     }
 }
 
-static inline bool closed_shop_door(int x, int y) {
-    return g_town && g_shop_door[y][x] && M[y][x] == VOXEL_WALL;
+/*Building i stands on this map: its ring of rock is there.*/
+static bool building_here(int i) {
+    if (!g_town) return false;
+    CityBuilding b = city_building(i);
+    int e = b.size - 1;
+    return M[b.y][b.x] == VOXEL_ROCK && M[b.y + e][b.x] == VOXEL_ROCK && M[b.y][b.x + e] == VOXEL_ROCK && M[b.y + e][b.x + e] == VOXEL_ROCK;
 }
 
-static inline TileType T(int x, int y) {
-    if (x < 0 || y < 0 || x >= MAP_WIDTH || y >= MAP_HEIGHT) return VOXEL_ROCK;
-    if (closed_shop_door(x, y)) return VOXEL_DOOR; /*neighbours keep their faces*/
-    return M[y][x];
-}
-
+/*The rule of the server: only walls and rock stop a step.*/
 bool tile_is_block(TileType t) {
-    return t == VOXEL_WALL || t == VOXEL_OBSIDIAN || t == VOXEL_GOLD_VEIN || t == VOXEL_ROCK;
+    return !voxel_passable(t);
 }
 
 bool tile_walkable(TileType t) {
     return !tile_is_block(t);
-}
-
-static bool is_crystal(TileType t) {
-    return t == VOXEL_CRYSTAL_BLUE || t == VOXEL_CRYSTAL_PURPLE || t == VOXEL_CRYSTAL_RED ||
-           t == VOXEL_CRYSTAL_GREEN || t == VOXEL_CRYSTAL_YELLOW || t == VOXEL_CRYSTAL_ORANGE ||
-           t == VOXEL_CRYSTAL_CYAN || t == VOXEL_CRYSTAL_WHITE;
 }
 
 uint32_t crystal_color(TileType t) {
@@ -120,11 +124,48 @@ uint32_t crystal_color(TileType t) {
     }
 }
 
-/*Visible, non-rock, so geometry should exist around it.*/
-static inline bool open_tile(TileType t) { return !tile_is_block(t); }
+/*--- The tile as it is drawn ---*/
 
-static int floor_material(TileType t) {
+/*The village dresses its map up: buildings are models, so the rock they
+ * are made of counts as floor; causeways of marble lead over the water to
+ * the stairs; the icy rims of the fountains are stone.*/
+static TileType T(int x, int y) {
+    if (x < 0 || y < 0 || x >= MAP_WIDTH || y >= MAP_HEIGHT) return VOXEL_ROCK;
+    TileType t = M[y][x];
+    if (!g_town) return t;
+    if (g_bld[y][x] && building_here(g_bld[y][x] - 1)) {
+        CityBuilding b = city_building(g_bld[y][x] - 1);
+        bool ring = x == b.x || y == b.y || x == b.x + b.size - 1 || y == b.y + b.size - 1;
+        if (ring) return M[b.y + 1][b.x + 1];
+        if (!b.is_temple && t == VOXEL_ASH) return VOXEL_WOOD;
+        return t;
+    }
+    if (t == VOXEL_WATER) {
+        int dx = abs(x - MAP_CENTER_X), dy = abs(y - MAP_CENTER_Y);
+        if ((dx <= 1 && dy <= 9) || (dy <= 1 && dx <= 9)) return VOXEL_MARBLE;
+    }
+    if (t == VOXEL_ICE) return VOXEL_MARBLE;
+    if (t == VOXEL_MARBLE || t == VOXEL_COBBLE) { /*the square: one paved ring round the fountain, one at the edge*/
+        float dx = (float)(x - MAP_CENTER_X), dy = (float)(y - MAP_CENTER_Y), r = sqrtf(dx * dx + dy * dy);
+        if (r <= 34.0f && r > 3) return r <= 13.5f ? VOXEL_MARBLE : VOXEL_COBBLE;
+    }
+    return t;
+}
+
+static bool open_at(int x, int y) { return !tile_is_block(T(x, y)); }
+
+/*A block with open ground all around is a column or a boulder.*/
+static bool free_standing(int x, int y) {
+    if (open_at(x, y)) return false;
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+            if ((dx || dy) && !open_at(x + dx, y + dy)) return false;
+    return true;
+}
+
+static int own_material(TileType t) {
     switch (t) {
+    case VOXEL_FLOOR: return MAT_FLAGSTONE;
     case VOXEL_GRASS: return MAT_GRASS;
     case VOXEL_WOOD: return MAT_PLANK;
     case VOXEL_COBBLE: return MAT_COBBLE;
@@ -133,391 +174,807 @@ static int floor_material(TileType t) {
     case VOXEL_ASH: return MAT_ASH;
     case VOXEL_MUD: return MAT_MUD;
     case VOXEL_MARBLE: return MAT_MARBLE;
-    case VOXEL_TRAP: return MAT_TRAP;
-    case VOXEL_DOOR: return MAT_PLANK;
-    case VOXEL_MUSHROOM_GLOW: return MAT_DIRT;
-    case VOXEL_STAIRS_UP: return MAT_FLAGSTONE;
-    default:
-        if (is_crystal(t)) return MAT_ROCK;
-        return MAT_FLAGSTONE;
+    case VOXEL_MUSHROOM_GLOW: return MAT_MOSS;
+    case VOXEL_OBSIDIAN:
+    case VOXEL_LAVA: return MAT_OBSIDIAN;
+    case VOXEL_WATER: return g_town ? MAT_COBBLE : MAT_SAND;
+    default: return -1; /*doors, stairs, traps, crystals: like around them*/
     }
 }
 
-static void add_light(Chunk *c, float x, float y, float z, float r, float g, float b, float radius, float intensity) {
+static int ground_material(int x, int y) {
+    int m = own_material(T(x, y));
+    if (m >= 0) return m;
+    static const int O[8][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}, {-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    for (int k = 0; k < 8; k++) {
+        TileType t = T(x + O[k][0], y + O[k][1]);
+        if (t == VOXEL_WATER || t == VOXEL_LAVA) continue;
+        m = own_material(t);
+        if (m >= 0) return m;
+    }
+    return MAT_FLAGSTONE;
+}
+
+/* ------------------------------ fields ------------------------------- */
+
+/*Laid by hand: such floors meet along a clean line.*/
+static bool made_floor(int m) {
+    return m == MAT_FLAGSTONE || m == MAT_PLANK || m == MAT_COBBLE || m == MAT_MARBLE || m == MAT_OBSIDIAN;
+}
+
+/*What the 3x3 tiles around one tile say.*/
+enum { K_BRICK = 0, K_ROCK, NKIND };
+typedef struct {
+    int x, y;
+    uint8_t solid[9], kind[9], water[9], lava[9];
+    uint8_t mat[9];     /*ground material, 255 under a wall*/
+    int nsolid, nwater, nlava;
+    bool one_mat, one_kind;
+    uint8_t bridge;     /*corners (bit x + 2 z) where two blocks touch only diagonally*/
+} Cell;
+
+/*Per chunk (with a margin): the tiles as drawn, so nothing is asked twice.*/
+enum { PAD = 2, CW = CH + 2 * PAD };
+typedef struct { uint8_t solid, kind, liquid, mat, tile, lone; } TileInfo;
+static TileInfo g_ti[CW][CW];
+
+static void read_tiles(int x0, int y0) {
+    for (int j = 0; j < CW; j++)
+        for (int i = 0; i < CW; i++) {
+            int x = x0 - PAD + i, y = y0 - PAD + j;
+            TileInfo *t = &g_ti[j][i];
+            TileType v = T(x, y);
+            t->tile = v;
+            t->lone = free_standing(x, y);
+            t->solid = tile_is_block(v) && !t->lone;
+            t->kind = v == VOXEL_ROCK ? K_ROCK : K_BRICK;
+            t->liquid = v == VOXEL_WATER ? 1 : v == VOXEL_LAVA ? 2 : 0;
+            t->mat = t->solid ? 255 : (uint8_t)ground_material(x, y);
+        }
+}
+
+static void read_cell(Cell *c, int x, int y, int x0, int y0) {
+    memset(c, 0, sizeof(*c));
+    c->x = x;
+    c->y = y;
+    c->one_mat = c->one_kind = true;
+    int m0 = -1, k0 = -1;
+    for (int k = 0; k < 9; k++) {
+        const TileInfo *t = &g_ti[y - y0 + PAD + k / 3 - 1][x - x0 + PAD + k % 3 - 1];
+        c->solid[k] = t->solid;
+        c->kind[k] = t->kind;
+        c->water[k] = t->liquid == 1;
+        c->lava[k] = t->liquid == 2;
+        c->mat[k] = t->mat;
+        c->nsolid += t->solid;
+        c->nwater += t->liquid == 1;
+        c->nlava += t->liquid == 2;
+        if (!t->solid) {
+            if (m0 < 0) m0 = t->mat;
+            else if (m0 != t->mat) c->one_mat = false;
+        } else {
+            if (k0 < 0) k0 = t->kind;
+            else if (k0 != t->kind) c->one_kind = false;
+        }
+    }
+    for (int k = 0; k < 4; k++) {
+        int i = k & 1, j = k >> 1, a = j * 3 + i;
+        if ((c->solid[a] && c->solid[a + 4] && !c->solid[a + 1] && !c->solid[a + 3]) ||
+            (!c->solid[a] && !c->solid[a + 4] && c->solid[a + 1] && c->solid[a + 3]))
+            c->bridge |= (uint8_t)(1 << k);
+    }
+}
+
+/*Spline weights of the three tiles at f in -0.5 .. 0.5 from the middle one,
+ * and their slopes.*/
+static inline void spline(float f, float w[3]) {
+    w[0] = 0.5f * (0.5f - f) * (0.5f - f);
+    w[1] = 0.75f - f * f;
+    w[2] = 0.5f * (0.5f + f) * (0.5f + f);
+}
+static inline void spline_d(float f, float w[3]) {
+    w[0] = f - 0.5f;
+    w[1] = -2.0f * f;
+    w[2] = f + 0.5f;
+}
+static inline float sample(const uint8_t v[9], const float wx[3], const float wz[3]) {
+    float s = 0;
+    for (int k = 0; k < 9; k++)
+        if (v[k]) s += wx[k % 3] * wz[k / 3];
+    return s;
+}
+
+/*How solid: the spline, plus a lump where blocks touch only at a corner, so
+ * a wall that runs diagonally stays in one piece. The slope goes to g.*/
+static float solid_at(const Cell *c, float fx, float fz, const float wx[3], const float wz[3], v3 *g) {
+    float s = sample(c->solid, wx, wz);
+    for (int k = 0; c->bridge && k < 4; k++) {
+        if (!(c->bridge & (1 << k))) continue;
+        float dx = fx - ((k & 1) ? 0.5f : -0.5f), dz = fz - ((k & 2) ? 0.5f : -0.5f);
+        float q = 1.0f - (dx * dx + dz * dz) / (0.62f * 0.62f);
+        if (q <= 0) continue;
+        s += 0.20f * q * q;
+        if (g) {
+            g->x += 0.20f * 2 * q * -2 * dx / (0.62f * 0.62f);
+            g->z += 0.20f * 2 * q * -2 * dz / (0.62f * 0.62f);
+        }
+    }
+    return s;
+}
+
+/*--- colour of the ground ---*/
+
+static uint32_t ground_tint(int layer, float x, float z) {
+    float n = noise3(x * 0.13f, 0.5f, z * 0.13f, 77u), k = noise3(x * 0.45f, 3.5f, z * 0.45f, 78u);
+    float b = 0.93f + 0.09f * n + 0.05f * k;
+    float r = b, g = b, bl = b;
+    if (layer == MAT_GRASS || layer == MAT_MOSS) { /*sunny and lush patches*/
+        r = b * (1.0f + 0.16f * n);
+        bl = b * (1.0f - 0.10f * n);
+    }
+    return RGBA8((int)(clampf(r, 0, 1) * 255), (int)(clampf(g, 0, 1) * 255), (int)(clampf(bl, 0, 1) * 255), 255);
+}
+
+static void add_light(Chunk *c, v3 p, float r, float g, float b, float radius, float intensity) {
     if (c->nlights >= MAX_CHUNK_LIGHTS) return;
     GfxLight *l = &c->lights[c->nlights++];
-    l->pos[0] = x; l->pos[1] = y; l->pos[2] = z; l->pos[3] = radius;
+    l->pos[0] = p.x; l->pos[1] = p.y; l->pos[2] = p.z; l->pos[3] = radius;
     l->col[0] = r; l->col[1] = g; l->col[2] = b; l->col[3] = intensity;
 }
 
-static void add_emit(Chunk *c, int type, float x, float y, float z, uint32_t col, float phase) {
+static void add_emit(Chunk *c, int type, v3 p, uint32_t col, float phase) {
     if (c->nemit >= MAX_CHUNK_EMIT) return;
-    WorldEmitter *e = &c->emit[c->nemit++];
-    e->type = type;
-    e->pos = v3m(x, y, z);
-    e->col = col;
-    e->phase = phase;
+    c->emit[c->nemit++] = (WorldEmitter){type, p, col, phase};
 }
 
-/*Ambient occlusion factor of a floor corner: s1, s2 = the two side
- * neighbours, d = the diagonal one (classic voxel AO).*/
-static float corner_ao(bool s1, bool s2, bool d) {
-    int occ = (s1 && s2) ? 3 : (int)s1 + (int)s2 + (int)d;
-    static const float k[4] = {1.0f, 0.80f, 0.66f, 0.52f};
-    return k[occ];
+static inline void vert(SVert *s, v3 p, v3 n, float u, float v, int l1, int l2, float blend, float glow, int flags, uint32_t c) {
+    s->pos[0] = p.x; s->pos[1] = p.y; s->pos[2] = p.z;
+    s->nrm[0] = n.x; s->nrm[1] = n.y; s->nrm[2] = n.z;
+    s->uv[0] = u; s->uv[1] = v;
+    s->layer = (float)l1;
+    s->layer2 = (float)l2;
+    s->blend = blend;
+    s->glow = glow;
+    s->flags = (float)flags;
+    s->col[0] = (uint8_t)c; s->col[1] = (uint8_t)(c >> 8); s->col[2] = (uint8_t)(c >> 16); s->col[3] = (uint8_t)(c >> 24);
 }
 
-static void build_floor(Mesh *m, int x, int y, TileType t, float yh, int mat) {
-    float h = hash2f(x, y);
-    uint32_t base = RGBA8(255, 255, 255, 255);
-    float var = 0.92f + 0.10f * h;
-    /*solid neighbours*/
-    bool n = tile_is_block(T(x, y - 1)), s = tile_is_block(T(x, y + 1));
-    bool w = tile_is_block(T(x - 1, y)), e = tile_is_block(T(x + 1, y));
-    bool nw = tile_is_block(T(x - 1, y - 1)), ne = tile_is_block(T(x + 1, y - 1));
-    bool sw = tile_is_block(T(x - 1, y + 1)), se = tile_is_block(T(x + 1, y + 1));
-    float x0 = x - 0.5f, x1 = x + 0.5f, z0 = y - 0.5f, z1 = y + 0.5f;
-    uint32_t cols[4] = {
-        col_scale(base, var * corner_ao(w, s, sw)),
-        col_scale(base, var * corner_ao(e, s, se)),
-        col_scale(base, var * corner_ao(e, n, ne)),
-        col_scale(base, var * corner_ao(w, n, nw)),
-    };
-    Mat mt = matc(mat, base);
-    /*Texture coordinates in world space: neighbouring tiles continue the
-     * pattern seamlessly (one texture per tile).*/
-    float u0 = (float)x, v0 = (float)y;
-    (void)t;
-    mesh_quad_c(m, v3m(x0, yh, z1), v3m(x1, yh, z1), v3m(x1, yh, z0), v3m(x0, yh, z0), v3m(0, 1, 0), &mt,
-                u0, v0 + 1, u0 + 1, v0, cols, NULL);
+/* ------------------------------ ground ------------------------------- */
+
+#define N 4 /*pieces of a tile's side*/
+#define GROUND_UV 0.5f /*texture repeats per tile: one for all, so grounds that share a piece line up*/
+
+static float bed_y(float water, float lava) {
+    return -0.42f * smoothstepf(0.28f, 0.90f, water) - 0.34f * smoothstepf(0.28f, 0.90f, lava);
 }
 
-/*Vertical face along one tile edge, from y0 to y1, facing direction d.*/
-static void build_side(Mesh *m, int x, int y, int dir, float y0, float y1, int mat, uint32_t col, bool cut_top) {
-    /*dir: 0 = -z (north), 1 = +x (east), 2 = +z (south), 3 = -x (west); the
-     * face sits on that edge of tile (x,y) and faces OUTWARD from it.*/
-    float x0 = x - 0.5f, x1 = x + 0.5f, z0 = y - 0.5f, z1 = y + 0.5f;
-    v3 a, b, n;
-    switch (dir) {
-    case 0: a = v3m(x1, 0, z0); b = v3m(x0, 0, z0); n = v3m(0, 0, -1); break;
-    case 1: a = v3m(x1, 0, z1); b = v3m(x1, 0, z0); n = v3m(1, 0, 0); break;
-    case 2: a = v3m(x0, 0, z1); b = v3m(x1, 0, z1); n = v3m(0, 0, 1); break;
-    default: a = v3m(x0, 0, z0); b = v3m(x0, 0, z1); n = v3m(-1, 0, 0); break;
+/*Part of each ground at a point, in w[MAT_COUNT]. Natural grounds meet
+ * along wandering borders: the point itself is pushed about by noise, not
+ * where one ground fills everything around.*/
+static void ground_weights(int cx0, int cy0, float x, float z, float w[MAT_COUNT]) {
+    for (int pass = 0; pass < 2; pass++) {
+        int tx = (int)floorf(x + 0.5f), ty = (int)floorf(z + 0.5f);
+        float wx[3], wz[3], sum = 0, most = 0, wild = 0;
+        spline(x - (float)tx, wx);
+        spline(z - (float)ty, wz);
+        memset(w, 0, sizeof(float) * MAT_COUNT);
+        for (int k = 0; k < 9; k++) {
+            int i = tx - cx0 + PAD + k % 3 - 1, j = ty - cy0 + PAD + k / 3 - 1;
+            if (i < 0 || j < 0 || i >= CW || j >= CW) continue;
+            int m = g_ti[j][i].mat;
+            if (m != 255) { w[m] += wx[k % 3] * wz[k / 3]; sum += wx[k % 3] * wz[k / 3]; }
+        }
+        if (sum < 1e-6f) return;
+        for (int m = 0; m < MAT_COUNT; m++) {
+            if (w[m] <= 0) continue;
+            w[m] /= sum;
+            most = fmaxf(most, w[m]);
+            if (!made_floor(m)) wild += w[m];
+        }
+        if (pass || most > 0.999f) return;
+        float a = 0.42f * fminf(1.0f, wild * 2.0f) * fminf(1.0f, (1.0f - most) * 3.0f);
+        if (a < 0.004f) return;
+        float ox = noise3(x * 1.3f, 9.5f, z * 1.3f, 31u) + 0.5f * noise3(x * 3.4f, 2.5f, z * 3.4f, 32u);
+        float oz = noise3(x * 1.3f, 19.5f, z * 1.3f, 33u) + 0.5f * noise3(x * 3.4f, 12.5f, z * 3.4f, 34u);
+        x += ox * a;
+        z += oz * a;
     }
-    v3 p0 = v3m(a.x, y0, a.z), p1 = v3m(b.x, y0, b.z), p2 = v3m(b.x, y1, b.z), p3 = v3m(a.x, y1, a.z);
-    Mat mt = matc(mat, col);
-    uint32_t dark = col_scale(col, 0.62f);
-    uint32_t cols[4] = {dark, dark, col, col};
-    float cut[4] = {0, 0, cut_top ? 1.0f : 0.0f, cut_top ? 1.0f : 0.0f};
-    float u = (dir == 0 || dir == 2) ? (float)x : (float)y;
-    mesh_quad_c(m, p0, p1, p2, p3, n, &mt, u, y0, u + 1.0f, y1, cols, cut);
 }
 
-static const int DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};
-
-static void build_block(Chunk *c, int x, int y, TileType t) {
-    /*Only blocks that touch an open tile are drawn at all.*/
-    bool exposed[4];
-    bool any = false;
-    for (int d = 0; d < 4; d++) {
-        exposed[d] = open_tile(T(x + DX[d], y + DY[d]));
-        any |= exposed[d];
-    }
-    bool diag = open_tile(T(x - 1, y - 1)) || open_tile(T(x + 1, y - 1)) ||
-                open_tile(T(x - 1, y + 1)) || open_tile(T(x + 1, y + 1));
-    float h = (t == VOXEL_ROCK) ? ROCK_H : WALL_H;
-    if (!any && !diag) {
-        /*Interior of a solid mass: only its top, so large rock bodies
-         * read as a continuous plateau instead of black holes.*/
-        Mat top = matc(t == VOXEL_ROCK ? MAT_ROCK : MAT_WALL_TOP, RGBA8(150, 142, 135, 255));
-        float x0 = x - 0.5f, x1 = x + 0.5f, z0 = y - 0.5f, z1 = y + 0.5f;
-        mesh_quad(&c->opaque, v3m(x0, h, z1), v3m(x1, h, z1), v3m(x1, h, z0), v3m(x0, h, z0), v3m(0, 1, 0), &top,
-                  (float)x, (float)y + 1, (float)x + 1, (float)y);
+static void build_ground(Chunk *ck, const Cell *c) {
+    float bx = (float)c->x, bz = (float)c->y;
+    if (c->nsolid == 9) return;
+    if (c->nsolid == 0 && c->one_mat && !c->nwater && !c->nlava) {
+        int l = c->mat[4];
+        float k = GROUND_UV;
+        SVert *s = mesh_alloc(&ck->opaque, 6);
+        if (!s) return;
+        static const float Q[6][2] = {{-0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, -0.5f}, {-0.5f, 0.5f}, {0.5f, -0.5f}, {-0.5f, -0.5f}};
+        for (int i = 0; i < 6; i++) {
+            float x = bx + Q[i][0], z = bz + Q[i][1];
+            vert(&s[i], v3m(x, 0, z), v3m(0, 1, 0), x * k, z * k, l, l, 0, 0, 0, ground_tint(l, x, z));
+        }
         return;
     }
-    if (g_town && t == VOXEL_WALL) h = 1.9f;
-    int mat = MAT_BRICK;
-    uint32_t col = RGBA8(255, 255, 255, 255);
-    if (t == VOXEL_ROCK) { mat = MAT_ROCK; col = RGBA8(200, 190, 180, 255); }
-    else if (t == VOXEL_OBSIDIAN) mat = MAT_OBSIDIAN;
-    else if (t == VOXEL_GOLD_VEIN) mat = MAT_GOLD_VEIN;
-    /*per-block tint variation*/
-    col = col_scale(col, 0.90f + 0.12f * hash2f(x * 3, y * 7));
-    for (int d = 0; d < 4; d++)
-        if (exposed[d]) build_side(&c->opaque, x, y, d, 0.0f, h, mat, col, true);
-    /*top cap*/
-    Mat top = matc(t == VOXEL_ROCK ? MAT_ROCK : (t == VOXEL_GOLD_VEIN ? MAT_GOLD_VEIN : MAT_WALL_TOP),
-                   col_scale(col, 0.85f));
-    float x0 = x - 0.5f, x1 = x + 0.5f, z0 = y - 0.5f, z1 = y + 0.5f;
-    float cut[4] = {1, 1, 1, 1};
-    uint32_t tc = col_scale(col, 0.85f);
-    uint32_t cols[4] = {tc, tc, tc, tc};
-    mesh_quad_c(&c->opaque, v3m(x0, h, z1), v3m(x1, h, z1), v3m(x1, h, z0), v3m(x0, h, z0), v3m(0, 1, 0), &top,
-                (float)x, (float)y + 1, (float)x + 1, (float)y, cols, cut);
+    float S[N + 1][N + 1], WA[N + 1][N + 1], LA[N + 1][N + 1], Y[N + 1][N + 1], WX[N + 1][3];
+    for (int i = 0; i <= N; i++) spline((float)i / N - 0.5f, WX[i]);
+    for (int j = 0; j <= N; j++)
+        for (int i = 0; i <= N; i++) {
+            S[j][i] = c->nsolid ? solid_at(c, (float)i / N - 0.5f, (float)j / N - 0.5f, WX[i], WX[j], NULL) : 0;
+            WA[j][i] = c->nwater ? sample(c->water, WX[i], WX[j]) : 0;
+            LA[j][i] = c->nlava ? sample(c->lava, WX[i], WX[j]) : 0;
+            Y[j][i] = bed_y(WA[j][i], LA[j][i]);
+        }
+    bool pools = c->nwater || c->nlava, mixed = !c->one_mat || c->mat[4] == 255;
+    static float GW[N + 1][N + 1][MAT_COUNT];
+    if (mixed)
+        for (int j = 0; j <= N; j++)
+            for (int i = 0; i <= N; i++)
+                ground_weights(c->x / CH * CH, c->y / CH * CH, bx + (float)i / N - 0.5f, bz + (float)j / N - 0.5f, GW[j][i]);
+    for (int j = 0; j < N; j++)
+        for (int i = 0; i < N; i++) {
+            if (S[j][i] > 0.62f && S[j + 1][i] > 0.62f && S[j][i + 1] > 0.62f && S[j + 1][i + 1] > 0.62f) continue;
+            /*the two grounds that count most here, always in the same order*/
+            int l1 = c->mat[4], l2 = l1;
+            if (mixed) {
+                float *w[4] = {GW[j][i], GW[j][i + 1], GW[j + 1][i], GW[j + 1][i + 1]};
+                float b1 = -1, b2 = 0;
+                l1 = l2 = 0;
+                for (int m = 0; m < MAT_COUNT; m++) {
+                    float t = w[0][m] + w[1][m] + w[2][m] + w[3][m];
+                    if (t > b1) { b2 = b1; l2 = l1; b1 = t; l1 = m; }
+                    else if (t > b2) { b2 = t; l2 = m; }
+                }
+                if (b2 <= 0) l2 = l1;
+                if (l1 > l2) { int t = l1; l1 = l2; l2 = t; }
+            }
+            static const int Q[6][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 1}, {1, 0}, {0, 0}};
+            SVert *s = mesh_alloc(&ck->opaque, 6);
+            if (!s) return;
+            float uk = GROUND_UV;
+            for (int q = 0; q < 6; q++) {
+                int a = i + Q[q][0], b = j + Q[q][1];
+                float x = bx + (float)a / N - 0.5f, z = bz + (float)b / N - 0.5f, blend = 0;
+                if (l1 != l2) {
+                    float w1 = GW[b][a][l1], w2 = GW[b][a][l2];
+                    w1 *= w1 * w1;
+                    w2 *= w2 * w2;
+                    if (w1 + w2 > 1e-9f) blend = smoothstepf(0.10f, 0.90f, w2 / (w1 + w2));
+                }
+                uint32_t col = col_mix(ground_tint(l1, x, z), ground_tint(l2, x, z), blend);
+                /*darker in the corners and under water*/
+                float ao = 1.0f - 0.40f * smoothstepf(0.04f, 0.55f, S[b][a]);
+                if (pools) ao *= 1.0f - 0.35f * smoothstepf(0.0f, 0.3f, -Y[b][a]);
+                v3 n = v3m(0, 1, 0);
+                if (pools) {
+                    int a0 = a ? a - 1 : 0, a1 = a < N ? a + 1 : N, b0 = b ? b - 1 : 0, b1 = b < N ? b + 1 : N;
+                    n = v3norm(v3m((Y[b][a0] - Y[b][a1]) * N / (float)(a1 - a0), 1, (Y[b0][a] - Y[b1][a]) * N / (float)(b1 - b0)));
+                }
+                vert(&s[q], v3m(x, Y[b][a], z), n, x * uk, z * uk, l1, l2, blend, 0, 0, col_scale(col, ao));
+            }
+        }
+    if (!pools) return;
+    /*the surface*/
+    for (int kind = 0; kind < 2; kind++) {
+        if (!(kind ? c->nlava : c->nwater)) continue;
+        float (*F)[N + 1] = kind ? LA : WA;
+        Mesh *m = kind ? &ck->opaque : &ck->trans;
+        int step = (kind ? c->nlava : c->nwater) == 9 ? N : 1; /*open water: one quad*/
+        for (int j = 0; j < N; j += step)
+            for (int i = 0; i < N; i += step) {
+                if (fmaxf(fmaxf(F[j][i], F[j + step][i]), fmaxf(F[j][i + step], F[j + step][i + step])) < 0.28f) continue;
+                static const int Q[6][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 1}, {1, 0}, {0, 0}};
+                SVert *s = mesh_alloc(m, 6);
+                if (!s) return;
+                for (int q = 0; q < 6; q++) {
+                    int a = i + Q[q][0] * step, b = j + Q[q][1] * step;
+                    float x = bx + (float)a / N - 0.5f, z = bz + (float)b / N - 0.5f, depth = clampf((SURF_Y - Y[b][a]) / 0.35f, 0, 1);
+                    if (kind) {
+                        float hot = 0.55f + 0.45f * smoothstepf(0.35f, 0.8f, F[b][a]);
+                        vert(&s[q], v3m(x, SURF_Y - 0.02f, z), v3m(0, 1, 0), x * 0.42f, z * 0.42f, MAT_LAVA, MAT_LAVA, 0, 0.75f * hot, SV_LAVA,
+                             col_scale(RGBA8(255, 235, 220, 255), hot));
+                    } else
+                        vert(&s[q], v3m(x, SURF_Y, z), v3m(0, 1, 0), x * 0.3f, z * 0.3f, MAT_WATER, MAT_WATER, 0, 0, SV_WATER,
+                             RGBA8(196, 228, 236, (int)(depth * 255.0f)));
+                }
+            }
+    }
+}
 
-    /*Wall torches: some exposed wall faces in the dungeon get a torch.*/
-    if (t == VOXEL_WALL && !g_town) {
+/* ------------------------------- walls ------------------------------- */
+
+#define LV 8
+static const float BRICK_P[LV][2] = {{0.0f, 0.075f}, {0.15f, 0.075f}, {0.20f, 0.0f}, {0.72f, 0.0f}, {1.26f, 0.0f}, {1.31f, 0.065f}, {1.45f, 0.065f}, {1.50f, 0.01f}};
+static const float ROCK_P[LV][2] = {{-0.03f, 0.13f}, {0.20f, 0.06f}, {0.46f, 0.02f}, {0.80f, -0.01f}, {1.12f, 0.01f}, {1.38f, 0.0f}, {1.58f, -0.06f}, {1.70f, -0.20f}};
+static const int WALL_MAT[NKIND] = {MAT_BRICK, MAT_ROCK};
+static const int TOP_MAT[NKIND] = {MAT_WALL_TOP, MAT_ROCK};
+
+typedef struct {
+    v3 p[LV], n[LV];
+    float kw[NKIND];
+    float u, shade;
+    v3 out;
+} Ring;
+
+static float rock_noise(float x, float y, float z) {
+    return 0.115f * noise3(x * 1.35f, y * 1.25f, z * 1.35f, 401u) + 0.050f * noise3(x * 3.3f, y * 2.9f, z * 3.3f, 402u);
+}
+
+static void kinds_at(const Cell *c, const float wx[3], const float wz[3], float kw[NKIND]) {
+    float s = 0;
+    for (int k = 0; k < NKIND; k++) kw[k] = 0;
+    for (int k = 0; k < 9; k++)
+        if (c->solid[k]) {
+            float w = wx[k % 3] * wz[k / 3];
+            kw[c->kind[k]] += w;
+            s += w;
+        }
+    if (s > 0)
+        for (int k = 0; k < NKIND; k++) kw[k] /= s;
+}
+
+static float top_height(const float kw[NKIND], float s, float x, float z) {
+    float rough = 1.0f - kw[K_BRICK];
+    /*no bumps deep inside, where a tile is a single quad*/
+    return lerpf(BRICK_P[LV - 1][0], ROCK_P[LV - 1][0], rough) + rough * 0.16f * noise3(x * 1.1f, 7.7f, z * 1.1f, 403u) * (1.0f - smoothstepf(0.6f, 0.98f, s));
+}
+
+/*The wall over the contour point (fx, fz), given from the tile's centre.*/
+static void make_ring(const Cell *c, float fx, float fz, Ring *r) {
+    float wx[3], wz[3], dx[3], dz[3];
+    spline(fx, wx); spline(fz, wz);
+    spline_d(fx, dx); spline_d(fz, dz);
+    v3 g = v3m(sample(c->solid, dx, wz), 0, sample(c->solid, wx, dz));
+    solid_at(c, fx, fz, wx, wz, &g);
+    g = v3scale(g, -1);
+    r->out = v3dot(g, g) > 1e-8f ? v3norm(g) : v3m(0, 0, 1);
+    kinds_at(c, wx, wz, r->kw);
+    float x = (float)c->x + fx, z = (float)c->y + fz, rough = 1.0f - r->kw[K_BRICK];
+    float topd = top_height(r->kw, 0.5f, x, z) - lerpf(BRICK_P[LV - 1][0], ROCK_P[LV - 1][0], rough);
+    v3 t = v3m(-r->out.z, 0, r->out.x);
+    float off[LV], y[LV];
+    for (int i = 0; i < LV; i++) {
+        y[i] = lerpf(BRICK_P[i][0], ROCK_P[i][0], rough) + topd * (float)i / (LV - 1);
+        off[i] = lerpf(BRICK_P[i][1], ROCK_P[i][1], rough);
+        if (rough > 0.01f) off[i] += rough * rock_noise(x, y[i], z);
+        r->p[i] = v3m(x + r->out.x * off[i], y[i], z + r->out.z * off[i]);
+    }
+    for (int i = 0; i < LV; i++) {
+        int a = i ? i - 1 : 0, b = i < LV - 1 ? i + 1 : i;
+        float slope = (off[a] - off[b]) / fmaxf(y[b] - y[a], 1e-3f);
+        v3 n = v3add(r->out, v3m(0, clampf(slope, -1.5f, 1.5f), 0));
+        if (rough > 0.01f) {
+            float e = 0.12f, k = (rock_noise(x + t.x * e, y[i], z + t.z * e) - rock_noise(x - t.x * e, y[i], z - t.z * e)) / (2 * e) * rough;
+            n = v3sub(n, v3scale(t, k));
+        }
+        r->n[i] = v3norm(n);
+    }
+    r->shade = 0.93f + 0.10f * noise3(x * 0.6f, 1.5f, z * 0.6f, 404u);
+}
+
+static void top_two(const float a[NKIND], const float b[NKIND], int *k1, int *k2) {
+    int f = 0, s = -1;
+    for (int k = 1; k < NKIND; k++)
+        if (a[k] + b[k] > a[f] + b[f]) f = k;
+    for (int k = 0; k < NKIND; k++)
+        if (k != f && a[k] + b[k] > 1e-3f && (s < 0 || a[k] + b[k] > a[s] + b[s])) s = k;
+    if (s < 0) s = f;
+    *k1 = f < s ? f : s;
+    *k2 = f < s ? s : f;
+}
+static float kind_blend(const float kw[NKIND], int k1, int k2) {
+    if (k1 == k2) return 0;
+    float s = kw[k1] + kw[k2];
+    return s > 0 ? smoothstepf(0.2f, 0.8f, kw[k2] / s) : 0;
+}
+
+static void wall_strip(Mesh *m, Ring *a, Ring *b) {
+    int k1, k2;
+    top_two(a->kw, b->kw, &k1, &k2);
+    float ba = kind_blend(a->kw, k1, k2), bb = kind_blend(b->kw, k1, k2);
+    /*texture along the axis the wall mostly follows*/
+    v3 o = v3add(a->out, b->out);
+    bool along_z = fabsf(o.x) > fabsf(o.z);
+    const float K = 0.72f;
+    float ua = (along_z ? a->p[3].z : a->p[3].x) * K, ub = (along_z ? b->p[3].z : b->p[3].x) * K;
+    SVert *s = mesh_alloc(m, 6 * (LV - 1));
+    if (!s) return;
+    for (int i = 0; i < LV - 1; i++, s += 6) {
+        float d0 = 0.52f + 0.48f * smoothstepf(-0.1f, 0.7f, a->p[i].y), d1 = 0.52f + 0.48f * smoothstepf(-0.1f, 0.7f, a->p[i + 1].y);
+        uint32_t W = RGBA8(255, 250, 244, 255);
+        uint32_t ca0 = col_scale(W, d0 * a->shade), ca1 = col_scale(W, d1 * a->shade), cb0 = col_scale(W, d0 * b->shade), cb1 = col_scale(W, d1 * b->shade);
+        int l1 = WALL_MAT[k1], l2 = WALL_MAT[k2];
+        vert(&s[0], a->p[i], a->n[i], ua, a->p[i].y * K, l1, l2, ba, 0, SV_CUT, ca0);
+        vert(&s[1], b->p[i], b->n[i], ub, b->p[i].y * K, l1, l2, bb, 0, SV_CUT, cb0);
+        vert(&s[2], b->p[i + 1], b->n[i + 1], ub, b->p[i + 1].y * K, l1, l2, bb, 0, SV_CUT, cb1);
+        s[3] = s[0];
+        s[4] = s[2];
+        vert(&s[5], a->p[i + 1], a->n[i + 1], ua, a->p[i + 1].y * K, l1, l2, ba, 0, SV_CUT, ca1);
+    }
+}
+
+typedef struct { v3 p; float s; float kw[NKIND]; } TopV;
+
+static void top_tri(Mesh *m, const TopV *a, const TopV *b, const TopV *c) {
+    const TopV *t[3] = {a, b, c};
+    float sum[NKIND], zero[NKIND] = {0};
+    for (int k = 0; k < NKIND; k++) sum[k] = a->kw[k] + b->kw[k] + c->kw[k];
+    int k1, k2;
+    top_two(sum, zero, &k1, &k2);
+    v3 n = v3cross(v3sub(b->p, a->p), v3sub(c->p, a->p));
+    n = v3dot(n, n) > 1e-12f ? v3norm(n) : v3m(0, 1, 0);
+    if (n.y < 0) n = v3scale(n, -1);
+    n = v3norm(v3add(n, v3m(0, 0.6f, 0)));
+    SVert *s = mesh_alloc(m, 3);
+    if (!s) return;
+    for (int i = 0; i < 3; i++) {
+        /*the mass of the rock fades into the dark*/
+        float k = lerpf(1.0f, 0.30f, smoothstepf(0.55f, 0.98f, t[i]->s));
+        vert(&s[i], t[i]->p, n, t[i]->p.x * 0.6f, t[i]->p.z * 0.6f, TOP_MAT[k1], TOP_MAT[k2], kind_blend(t[i]->kw, k1, k2), 0, SV_CUT,
+             col_scale(RGBA8(255, 250, 246, 255), k));
+    }
+}
+
+static void build_walls(Chunk *ck, const Cell *c) {
+    if (!c->nsolid) return;
+    Mesh *m = &ck->opaque;
+    if (c->nsolid == 9 && c->one_kind) {
+        TopV q[4];
+        for (int i = 0; i < 4; i++) {
+            memset(&q[i], 0, sizeof(q[i]));
+            q[i].s = 1;
+            q[i].kw[c->kind[4]] = 1;
+            float x = (float)c->x + ((i & 1) ? 0.5f : -0.5f), z = (float)c->y + ((i & 2) ? 0.5f : -0.5f);
+            q[i].p = v3m(x, top_height(q[i].kw, 1, x, z), z);
+        }
+        top_tri(m, &q[2], &q[3], &q[1]);
+        top_tri(m, &q[2], &q[1], &q[0]);
+        return;
+    }
+    TopV P[N + 1][N + 1];
+    float w[N + 1][3];
+    for (int i = 0; i <= N; i++) spline((float)i / N - 0.5f, w[i]);
+    for (int j = 0; j <= N; j++)
+        for (int i = 0; i <= N; i++) {
+            TopV *t = &P[j][i];
+            t->s = solid_at(c, (float)i / N - 0.5f, (float)j / N - 0.5f, w[i], w[j], NULL);
+            if (t->s < 1e-4f) { t->p = v3m(0, 0, 0); continue; }
+            kinds_at(c, w[i], w[j], t->kw);
+            float x = (float)c->x + (float)i / N - 0.5f, z = (float)c->y + (float)j / N - 0.5f;
+            t->p = v3m(x, top_height(t->kw, t->s, x, z), z);
+        }
+    for (int j = 0; j < N; j++)
+        for (int i = 0; i < N; i++)
+            for (int h = 0; h < 2; h++) {
+                /*corners of the triangle, as steps from (i, j)*/
+                static const int TR[2][3][2] = {{{0, 0}, {1, 1}, {1, 0}}, {{0, 0}, {0, 1}, {1, 1}}};
+                int in = 0;
+                const TopV *v[3];
+                float fx[3], fz[3];
+                for (int k = 0; k < 3; k++) {
+                    int a = i + TR[h][k][0], b = j + TR[h][k][1];
+                    v[k] = &P[b][a];
+                    fx[k] = (float)a / N - 0.5f;
+                    fz[k] = (float)b / N - 0.5f;
+                    if (v[k]->s > 0.5f) in |= 1 << k;
+                }
+                if (!in) continue;
+                if (in == 7) { top_tri(m, v[0], v[1], v[2]); continue; }
+                /*the corner that is alone on its side, and the contour through its two edges*/
+                int alone = (in == 1 || in == 6) ? 0 : (in == 2 || in == 5) ? 1 : 2;
+                bool solid_alone = (in >> alone) & 1;
+                int e1 = (alone + 1) % 3, e2 = (alone + 2) % 3;
+                Ring r1, r2;
+                TopV t1, t2;
+                for (int k = 0; k < 2; k++) {
+                    int e = k ? e2 : e1;
+                    float t = (0.5f - v[alone]->s) / (v[e]->s - v[alone]->s);
+                    Ring *r = k ? &r2 : &r1;
+                    make_ring(c, lerpf(fx[alone], fx[e], t), lerpf(fz[alone], fz[e], t), r);
+                    TopV *tv = k ? &t2 : &t1;
+                    tv->p = r->p[LV - 1];
+                    tv->s = 0.5f;
+                    memcpy(tv->kw, r->kw, sizeof(tv->kw));
+                }
+                wall_strip(m, &r1, &r2);
+                if (solid_alone) top_tri(m, v[alone], &t1, &t2);
+                else {
+                    top_tri(m, &t1, v[e1], v[e2]);
+                    top_tri(m, &t1, v[e2], &t2);
+                }
+            }
+}
+
+/* ------------------------------- props ------------------------------- */
+
+static const int DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};
+static inline float hs(int x, int y, int salt) { return hash2f(x * 7 + salt * 131, y * 13 - salt * 57); }
+
+/*Way through a door: open ground before and behind, walls beside.*/
+static bool door_ns(int x, int y) {
+    int ns = open_at(x, y - 1) + open_at(x, y + 1) + !open_at(x - 1, y) + !open_at(x + 1, y);
+    int ew = open_at(x - 1, y) + open_at(x + 1, y) + !open_at(x, y - 1) + !open_at(x, y + 1);
+    return ns >= ew;
+}
+
+static void wall_props(Chunk *c, int x, int y) {
+    if (g_town || M[y][x] != VOXEL_WALL) return;
+    for (int d = 0; d < 4; d++) {
+        int ox = DX[d], oy = DY[d], tx = -oy, ty = ox;
+        /*a straight piece of wall*/
+        if (!open_at(x + ox, y + oy) || open_at(x + tx, y + ty) || open_at(x - tx, y - ty) || !open_at(x + ox + tx, y + oy + ty) || !open_at(x + ox - tx, y + oy - ty)) continue;
+        uint32_t h = hash2i(x * 5 + d, y * 11 + 3) % 1000u;
+        v3 w = v3m((float)x + (float)ox * 0.5f, 0, (float)y + (float)oy * 0.5f);
+        if (h < 60) {
+            v3 f = prop_torch(&c->opaque, w, (float)ox, (float)oy);
+            add_emit(c, EMIT_TORCH, v3add(f, v3m(0, 0.06f, 0)), RGBA8(255, 170, 60, 255), hash2f(x, y) * 10);
+            add_light(c, v3add(f, v3m((float)ox * 0.25f, 0.12f, (float)oy * 0.25f)), 1.0f, 0.60f, 0.27f, 6.8f, 1.35f);
+            return;
+        }
+        if (h < 88) {
+            static const uint32_t B[4] = {RGBA8(150, 40, 44, 255), RGBA8(48, 74, 140, 255), RGBA8(96, 52, 128, 255), RGBA8(44, 104, 78, 255)};
+            prop_banner(&c->opaque, w, (float)ox, (float)oy, B[hash2i(x, y) & 3u], 0.24f, 0.86f, 1.18f, SV_CUT);
+            return;
+        }
+    }
+}
+
+/*Towards the nearest wall: where rubble gathers. False in open ground.*/
+static bool to_wall(int x, int y, float *ox, float *oz) {
+    float sx = 0, sz = 0;
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+            if (!open_at(x + dx, y + dy)) { sx += (float)dx; sz += (float)dy; }
+    float l = hypotf(sx, sz);
+    if (l < 0.5f) return false;
+    *ox = sx / l;
+    *oz = sz / l;
+    return true;
+}
+
+static int detail(int low, int mid, int high) { return g_quality <= 0 ? low : g_quality == 1 ? mid : high; }
+
+static uint32_t blade_tint(float x, float z, bool lush) {
+    uint32_t g = ground_tint(MAT_GRASS, x, z);
+    uint32_t b = lush ? RGBA8(196, 214, 190, 255) : RGBA8(178, 192, 160, 255);
+    return RGBA8((g & 255) * (b & 255) / 255, ((g >> 8) & 255) * ((b >> 8) & 255) / 255, ((g >> 16) & 255) * ((b >> 16) & 255) / 255, 255);
+}
+
+static void town_grass(Chunk *c, int x, int y) {
+    float fx = (float)x, fz = (float)y;
+    float lush = noise3(fx * 0.17f, 0.3f, fz * 0.17f, 501u);
+    int n = detail(0, 1, 3);
+    if (lush > 0.15f) n += detail(0, 1, 2);
+    if (n) prop_grass(&c->opaque, fx, fz, hash2i(x * 31, y * 17), n, 0.14f + 0.09f * clampf(lush + 0.4f, 0, 1.2f), blade_tint(fx, fz, true));
+    if (hs(x, y, 1) < 0.05f + 0.10f * smoothstepf(0.1f, 0.6f, noise3(fx * 0.21f, 5.3f, fz * 0.21f, 502u))) prop_flowers(&c->opaque, fx, fz, hash2i(x * 3, y * 5));
+    /*trees and bushes stand where four grass tiles meet, beside the paths
+     * of whoever walks from tile to tile*/
+    int cx = MAP_CENTER_X, cy = MAP_CENTER_Y;
+    bool free = true;
+    int margin = 0;
+    for (int dy = -1; dy <= 2; dy++)
+        for (int dx = -1; dx <= 2; dx++)
+            if (T(x + dx, y + dy) != VOXEL_GRASS || (x + dx < MAP_WIDTH && y + dy < MAP_HEIGHT && x + dx >= 0 && y + dy >= 0 && g_bld[y + dy][x + dx])) {
+                margin++;
+                if (dx >= 0 && dy >= 0 && dx <= 1 && dy <= 1) free = false;
+            }
+    if (!free) return;
+    float r = hypotf(fx - (float)cx, fz - (float)cy), wood = noise3(fx * 0.075f, 1.7f, fz * 0.075f, 503u);
+    float dens = 0.030f + 0.075f * smoothstepf(-0.05f, 0.45f, wood) + 0.05f * smoothstepf(110.0f, 145.0f, r);
+    uint32_t seed = hash2i(x * 17 + 3, y * 23 + 9);
+    float k = hs(x, y, 2);
+    if (margin == 0 && k < dens) {
+        bool pine = noise3(fx * 0.05f, 8.1f, fz * 0.05f, 504u) + 0.5f * (hash1f(seed) - 0.5f) > 0.12f;
+        if (pine) prop_pine(&c->opaque, fx + 0.5f, fz + 0.5f, seed, g_quality > 1);
+        else prop_tree(&c->opaque, fx + 0.5f, fz + 0.5f, seed, g_quality > 1);
+    } else if (k < dens + 0.030f) {
+        static const uint32_t B[3] = {RGBA8(120, 176, 88, 255), RGBA8(148, 190, 96, 255), RGBA8(100, 158, 96, 255)};
+        prop_bush(&c->opaque, fx + 0.5f, fz + 0.5f, seed, B[seed % 3u]);
+    } else if (k < dens + 0.040f)
+        prop_rocks(&c->opaque, fx + 0.5f, fz + 0.5f, seed, 0.20f + 0.14f * hash1f(seed * 3u), 3, MAT_ROCK, RGBA8(235, 228, 220, 255), true);
+}
+
+/*Lamps and benches along the roads and round the square, barrels and
+ * crates against the shops.*/
+static void town_furniture(Chunk *c, int x, int y) {
+    int cx = MAP_CENTER_X, cy = MAP_CENTER_Y, dx = x - cx, dy = y - cy;
+    float r = hypotf((float)dx, (float)dy);
+    TileType t = T(x, y);
+    bool lamp = false;
+    float yaw = 0;
+    if (r > 39 && t == VOXEL_GRASS) {
+        if (abs(dx) == 4 && (dy + 1000) % 9 == 0) { lamp = true; yaw = dx < 0 ? 0.0f : MX_PI; }
+        else if (abs(dy) == 4 && (dx + 1000) % 9 == 0) { lamp = true; yaw = dy < 0 ? MX_PI * 0.5f : -MX_PI * 0.5f; }
+    }
+    /*twelve round the fountain, looking at it*/
+    if (r > 11 && r < 15)
+        for (int i = 0; i < 8; i++) {
+            float a = ((float)i + 0.5f) * MX_TAU / 8.0f;
+            int lx = cx + (int)lroundf(cosf(a) * 13.0f), ly = cy + (int)lroundf(sinf(a) * 13.0f);
+            if (lx == x && ly == y) { lamp = true; yaw = a + MX_PI; }
+            float b = a + MX_TAU / 16.0f;
+            if ((i & 1) == 0 && cx + (int)lroundf(cosf(b) * 14.0f) == x && cy + (int)lroundf(sinf(b) * 14.0f) == y)
+                prop_bench(&c->opaque, (float)x, (float)y, MX_PI * 0.5f - b);
+        }
+    if (lamp) {
+        v3 l = prop_lamp(&c->opaque, (float)x, (float)y, yaw);
+        add_light(c, l, 1.0f, 0.76f, 0.42f, 7.5f, 1.3f);
+        add_emit(c, EMIT_LAMP, l, RGBA8(255, 210, 140, 255), hash2f(x, y) * 10);
+    }
+    /*against the walls of a shop, not at its door*/
+    if (!g_bld[y][x] && t != VOXEL_WATER)
         for (int d = 0; d < 4; d++) {
-            if (!exposed[d]) continue;
-            if (hash2i(x * 5 + d, y * 11 + 3) % 1000 >= 45) continue;
-            float px = (float)x + DX[d] * 0.62f, pz = (float)y + DY[d] * 0.62f;
-            Mat iron = matc(MAT_IRON, RGBA8(120, 110, 100, 255));
-            mesh_box(&c->opaque, v3m(px, 0.95f, pz), v3m(0.05f, 0.18f, 0.05f), m3rotx(DY[d] * 0.4f), &iron);
-            Mat wood = matc(MAT_PLANK, RGBA8(140, 100, 60, 255));
-            mesh_box(&c->opaque, v3m(px + DX[d] * 0.06f, 1.12f, pz + DY[d] * 0.06f), v3m(0.045f, 0.10f, 0.045f), m3identity(), &wood);
-            add_emit(c, EMIT_TORCH, px + DX[d] * 0.06f, 1.30f, pz + DY[d] * 0.06f, RGBA8(255, 170, 60, 255), hash2f(x, y) * 10);
-            add_light(c, px + DX[d] * 0.3f, 1.35f, pz + DY[d] * 0.3f, 1.0f, 0.62f, 0.28f, 6.5f, 1.25f);
+            int nx = x + DX[d], ny = y + DY[d];
+            if (nx < 0 || ny < 0 || nx >= MAP_WIDTH || ny >= MAP_HEIGHT || !g_bld[ny][nx] || !building_here(g_bld[ny][nx] - 1)) continue;
+            CityBuilding b = city_building(g_bld[ny][nx] - 1);
+            if (b.is_temple || abs(x - b.door_x) + abs(y - b.door_y) < 4) continue;
+            float h = hs(x, y, 5), px = (float)x + (float)DX[d] * 0.30f, pz = (float)y + (float)DY[d] * 0.30f;
+            uint32_t seed = hash2i(x * 5, y * 3);
+            if (h < 0.13f) prop_barrel(&c->opaque, px, pz, seed);
+            else if (h < 0.24f) {
+                prop_crate(&c->opaque, px, 0, pz, seed);
+                if (seed & 1u) prop_crate(&c->opaque, px + 0.02f, 0.40f, pz, seed + 7u);
+            } else if (h < 0.42f)
+                prop_bush(&c->opaque, px, pz, seed, RGBA8(128, 178, 92, 255));
             break;
         }
-    }
-    /*gold veins glitter*/
-    if (t == VOXEL_GOLD_VEIN && (hash2i(x, y) & 3) == 0) {
-        for (int d = 0; d < 4; d++)
-            if (exposed[d]) {
-                add_emit(c, EMIT_SPARKLE, (float)x + DX[d] * 0.52f, 0.8f, (float)y + DY[d] * 0.52f, RGBA8(255, 220, 90, 255), hash2f(y, x) * 10);
-                break;
-            }
-    }
 }
 
-static void build_crystal(Chunk *c, int x, int y, TileType t) {
-    uint32_t col = crystal_color(t);
-    uint32_t h = hash2i(x, y);
-    int n = 3 + (int)(h % 3);
-    Mat mt = matg(MAT_CRYSTAL, col, 0.55f);
-    mt.uvs = 1.5f;
-    for (int i = 0; i < n; i++) {
-        uint32_t hh = hash_u32(h + (uint32_t)i * 7919u);
-        float ox = (hash1f(hh) - 0.5f) * 0.55f, oz = (hash1f(hh * 3u) - 0.5f) * 0.55f;
-        float height = 0.45f + hash1f(hh * 5u) * (i == 0 ? 1.0f : 0.6f);
-        float rad = 0.07f + hash1f(hh * 7u) * 0.08f;
-        m3 r = m3mul(m3roty(hash1f(hh * 11u) * MX_TAU), m3mul(m3rotx((hash1f(hh * 13u) - 0.5f) * 0.6f), m3rotz((hash1f(hh * 17u) - 0.5f) * 0.6f)));
-        v3 base = v3m((float)x + ox, -0.05f, (float)y + oz);
-        mesh_prism(&c->opaque, base, rad, rad * 0.8f, height * 0.75f, 6, r, &mt, false);
-        v3 top = v3add(base, m3apply(r, v3m(0, height * 0.75f, 0)));
-        mesh_prism(&c->opaque, top, rad * 0.8f, 0.0f, height * 0.3f, 6, r, &mt, false);
+static void dungeon_scatter(Chunk *c, int x, int y, TileType t) {
+    float fx = (float)x, fz = (float)y, ox = 0, oz = 0, h = hs(x, y, 3);
+    uint32_t seed = hash2i(x * 41, y * 37);
+    bool wall = to_wall(x, y, &ox, &oz);
+    Mesh *m = &c->opaque;
+    if (t == VOXEL_GRASS) {
+        int n = detail(0, 1, 3);
+        if (n) prop_grass(m, fx, fz, seed, n, 0.24f, blade_tint(fx, fz, false));
+        if (h < 0.05f) prop_flowers(m, fx, fz, seed);
+        else if (wall && h < 0.22f) prop_bush(m, fx + ox * 0.34f, fz + oz * 0.34f, seed, RGBA8(96, 140, 84, 255));
+        return;
     }
-    float r = ((col) & 255) / 255.0f, g = ((col >> 8) & 255) / 255.0f, b = ((col >> 16) & 255) / 255.0f;
-    if (((x + y) & 1) == 0) add_light(c, (float)x, 0.9f, (float)y, r, g, b, 4.0f, 0.9f);
-    add_emit(c, EMIT_SPARKLE, (float)x, 0.7f, (float)y, col, hash1f(h) * 10);
+    if (t == VOXEL_WOOD || t == VOXEL_MARBLE || t == VOXEL_DOOR) return;
+    /*rubble at the foot of the walls*/
+    if (wall && h < 0.26f) {
+        int l = t == VOXEL_ICE ? MAT_ICE : t == VOXEL_ASH ? MAT_OBSIDIAN : MAT_ROCK;
+        prop_rocks(m, fx + ox * 0.38f, fz + oz * 0.38f, seed, 0.09f + 0.11f * hash1f(seed), 3, l, RGBA8(225, 215, 205, 255), t == VOXEL_FLOOR || t == VOXEL_MUD);
+    } else if (wall && h < 0.36f && (t == VOXEL_FLOOR || t == VOXEL_MUD || t == VOXEL_COBBLE) && g_quality > 0)
+        prop_grass(m, fx + ox * 0.30f, fz + oz * 0.30f, seed, 2, 0.20f, RGBA8(120, 134, 92, 255));
+    else if (h > 0.988f && (t == VOXEL_FLOOR || t == VOXEL_COBBLE || t == VOXEL_ASH || t == VOXEL_SAND))
+        prop_bones(m, fx + 0.3f, fz + 0.3f, seed);
+    else if (h > 0.965f) prop_rocks(m, fx + 0.42f, fz - 0.42f, seed, 0.05f + 0.04f * hash1f(seed), 3, MAT_ROCK, RGBA8(225, 215, 205, 255), false);
 }
 
-static void build_mushrooms(Chunk *c, int x, int y) {
-    uint32_t h = hash2i(x * 7, y * 13);
-    int n = 2 + (int)(h % 3);
-    for (int i = 0; i < n; i++) {
-        uint32_t hh = hash_u32(h + (uint32_t)i * 104729u);
-        float ox = (hash1f(hh) - 0.5f) * 0.6f, oz = (hash1f(hh * 3u) - 0.5f) * 0.6f;
-        float sz = 0.6f + hash1f(hh * 5u) * 0.8f;
-        Mat stalk = matc(MAT_SKIN, RGBA8(220, 215, 190, 255));
-        mesh_prism(&c->opaque, v3m((float)x + ox, 0, (float)y + oz), 0.04f * sz, 0.035f * sz, 0.28f * sz, 6, m3identity(), &stalk, false);
-        uint32_t cc = (hh & 1) ? RGBA8(60, 255, 170, 255) : RGBA8(90, 200, 255, 255);
-        Mat cap = matg(MAT_MUSHROOM, cc, 0.85f);
-        mesh_prism(&c->opaque, v3m((float)x + ox, 0.26f * sz, (float)y + oz), 0.16f * sz, 0.0f, 0.12f * sz, 8, m3identity(), &cap, true);
+static void tile_props(Chunk *c, int x, int y, const TileInfo *ti) {
+    float fx = (float)x, fz = (float)y;
+    TileType t = (TileType)ti->tile;
+    uint32_t seed = hash2i(x, y);
+    Mesh *m = &c->opaque;
+    if (ti->lone) {
+        if (t == VOXEL_WALL) prop_column(m, fx, fz, 1.95f, MAT_STAIRS, RGBA8(240, 230, 218, 255), SV_FADE);
+        else {
+            int l = MAT_ROCK;
+            Mat mt = matc(l, RGBA8(240, 232, 226, 255));
+            mt.uvs = 0.6f;
+            float s = 0.52f + 0.10f * hash1f(seed);
+            mesh_blob(m, v3m(fx, 0.34f, fz), v3m(s, s * 1.25f, s), m3roty(hash1f(seed) * 6), 0.26f, 1.5f, seed, &mt, 14, 9);
+            prop_rocks(m, fx + 0.42f, fz + 0.3f, seed, 0.14f, 3, l, RGBA8(230, 222, 215, 255), false);
+        }
     }
-    if (((x * 3 + y) % 3) == 0) add_light(c, (float)x, 0.6f, (float)y, 0.25f, 1.0f, 0.65f, 3.5f, 0.8f);
-    add_emit(c, EMIT_SPORE, (float)x, 0.4f, (float)y, RGBA8(120, 255, 190, 255), hash1f(h) * 10);
-}
-
-static void build_door(Chunk *c, int x, int y, bool closed) {
-    /*Passage axis from BOTH clues: open tiles in front/behind and solid
-     * tiles beside. Looking only for walls on the left AND right failed in
-     * round rooms and at corridor corners (the door came out turned 90 deg).*/
-    int ns_score = (open_tile(T(x, y - 1)) ? 1 : 0) + (open_tile(T(x, y + 1)) ? 1 : 0) +
-                   (tile_is_block(T(x - 1, y)) ? 1 : 0) + (tile_is_block(T(x + 1, y)) ? 1 : 0);
-    int ew_score = (open_tile(T(x - 1, y)) ? 1 : 0) + (open_tile(T(x + 1, y)) ? 1 : 0) +
-                   (tile_is_block(T(x, y - 1)) ? 1 : 0) + (tile_is_block(T(x, y + 1)) ? 1 : 0);
-    bool ns = ns_score >= ew_score;
-    Mat frame = matc(MAT_BRICK, RGBA8(210, 200, 190, 255));
-    Mat wood = matc(MAT_DOOR, RGBA8(255, 255, 255, 255));
-    float hh = 1.25f;
-    if (ns) {
-        mesh_box(&c->opaque, v3m((float)x - 0.44f, hh * 0.5f, (float)y), v3m(0.07f, hh * 0.5f, 0.14f), m3identity(), &frame);
-        mesh_box(&c->opaque, v3m((float)x + 0.44f, hh * 0.5f, (float)y), v3m(0.07f, hh * 0.5f, 0.14f), m3identity(), &frame);
-        mesh_box(&c->opaque, v3m((float)x, hh + 0.08f, (float)y), v3m(0.52f, 0.08f, 0.15f), m3identity(), &frame);
-        /*leaf swung open against the left post (or shut across the frame)*/
-        m3 r = m3roty(closed ? 0.0f : 1.25f);
-        v3 hinge = v3m((float)x - 0.36f, 0, (float)y - 0.05f);
-        v3 cen = v3add(hinge, m3apply(r, v3m(0.36f, hh * 0.5f - 0.02f, 0)));
-        mesh_box(&c->opaque, cen, v3m(0.36f, hh * 0.5f - 0.04f, 0.035f), r, &wood);
-    } else {
-        mesh_box(&c->opaque, v3m((float)x, hh * 0.5f, (float)y - 0.44f), v3m(0.14f, hh * 0.5f, 0.07f), m3identity(), &frame);
-        mesh_box(&c->opaque, v3m((float)x, hh * 0.5f, (float)y + 0.44f), v3m(0.14f, hh * 0.5f, 0.07f), m3identity(), &frame);
-        mesh_box(&c->opaque, v3m((float)x, hh + 0.08f, (float)y), v3m(0.15f, 0.08f, 0.52f), m3identity(), &frame);
-        m3 r = m3roty(closed ? -MX_PI * 0.5f : -1.25f + MX_PI * 0.5f); /*roty(-pi/2) maps +X to +Z*/
-        v3 hinge = v3m((float)x - 0.05f, 0, (float)y - 0.36f);
-        v3 cen = v3add(hinge, m3apply(r, v3m(0.36f, hh * 0.5f - 0.02f, 0)));
-        mesh_box(&c->opaque, cen, v3m(0.36f, hh * 0.5f - 0.04f, 0.035f), r, &wood);
-    }
-}
-
-static void build_stairs(Chunk *c, int x, int y, bool down) {
-    Mat st = matc(MAT_STAIRS, RGBA8(230, 225, 215, 255));
-    /*Orientation: the steps run away from the most open side.*/
-    int dir = 0;
-    for (int d = 0; d < 4; d++)
-        if (open_tile(T(x + DX[d], y + DY[d]))) { dir = d; break; }
-    float ang = -(float)dir * MX_PI * 0.5f;
-    m3 r = m3roty(ang);
-    v3 cen = v3m((float)x, 0, (float)y);
-    if (down) {
-        /*dark pit with steps descending*/
-        Mat pit = matc(MAT_ROCK, RGBA8(70, 64, 60, 255));
+    if (ti->solid || ti->lone) return;
+    switch (t) {
+    case VOXEL_GOLD_VEIN: /*ore breaking through the ground: low enough to walk over*/
+        prop_rocks(m, fx, fz, seed, 0.30f, 5, MAT_GOLD_VEIN, RGBA8(255, 244, 226, 255), false);
+        if (seed & 1u) add_emit(c, EMIT_SPARKLE, v3m(fx, 0.35f, fz), RGBA8(255, 220, 90, 255), hash2f(y, x) * 10);
+        return;
+    case VOXEL_STAIRS_DOWN:
+    case VOXEL_STAIRS_UP: {
+        bool down = t == VOXEL_STAIRS_DOWN;
+        /*entered from the most open side*/
+        int dir = 0, best = -1;
         for (int d = 0; d < 4; d++) {
-            float x0 = x - 0.5f, x1 = x + 0.5f, z0 = y - 0.5f, z1 = y + 0.5f;
-            v3 a, b, n;
-            switch (d) {
-            case 0: a = v3m(x0, 0, z0); b = v3m(x1, 0, z0); n = v3m(0, 0, 1); break;
-            case 1: a = v3m(x1, 0, z0); b = v3m(x1, 0, z1); n = v3m(-1, 0, 0); break;
-            case 2: a = v3m(x1, 0, z1); b = v3m(x0, 0, z1); n = v3m(0, 0, -1); break;
-            default: a = v3m(x0, 0, z1); b = v3m(x0, 0, z0); n = v3m(1, 0, 0); break;
+            int k = 0;
+            for (int i = 1; i <= 3 && open_at(x + DX[d] * i, y + DY[d] * i); i++) k++;
+            if (d == 2 && (g_town || k > 0)) k += 4; /*towards the camera*/
+            if (k > best) { best = k; dir = d; }
+        }
+        prop_stairs(m, fx, fz, dir, down);
+        if (down) {
+            for (int s = -1; s <= 1; s += 2) {
+                v3 p = v3m(fx + (float)DX[dir] * 0.52f - (float)DY[dir] * 0.60f * (float)s, 0.70f, fz + (float)DY[dir] * 0.52f + (float)DX[dir] * 0.60f * (float)s);
+                add_emit(c, EMIT_TORCH, p, RGBA8(255, 190, 90, 255), (float)s * 2 + 3);
             }
-            mesh_quad(&c->opaque, v3m(a.x, -1.2f, a.z), v3m(b.x, -1.2f, b.z), v3m(b.x, 0, b.z), v3m(a.x, 0, a.z), n, &pit, 0, 0, 1, 1.2f);
+            add_light(c, v3m(fx + (float)DX[dir] * 0.4f, 1.0f, fz + (float)DY[dir] * 0.4f), 1.0f, 0.72f, 0.32f, 5.5f, 1.3f);
+            add_emit(c, EMIT_RUNE_DOWN, v3m(fx, 0.10f, fz), RGBA8(255, 190, 60, 255), 0);
+        } else {
+            add_light(c, v3m(fx + (float)DX[dir] * 0.2f, 1.2f, fz + (float)DY[dir] * 0.2f), 0.4f, 0.85f, 1.0f, 5.0f, 1.2f);
+            add_emit(c, EMIT_RUNE_UP, v3m(fx + (float)DX[dir] * 0.75f, 0.03f, fz + (float)DY[dir] * 0.75f), RGBA8(90, 220, 255, 255), 0);
         }
-        for (int i = 0; i < 4; i++) {
-            float zf = -0.5f + 0.125f + (float)i * 0.25f;
-            float yb = -0.3f * (float)(i + 1);
-            v3 p = v3add(cen, m3apply(r, v3m(0, yb + 0.06f, zf)));
-            mesh_box(&c->opaque, p, v3m(0.46f, 0.06f, 0.125f), r, &st);
-        }
-        Mat bottom = matc(MAT_ROCK, RGBA8(20, 18, 18, 255));
-        mesh_quad(&c->opaque, v3m(x - 0.5f, -1.2f, y + 0.5f), v3m(x + 0.5f, -1.2f, y + 0.5f), v3m(x + 0.5f, -1.2f, y - 0.5f),
-                  v3m(x - 0.5f, -1.2f, y - 0.5f), v3m(0, 1, 0), &bottom, 0, 0, 1, 1);
-        add_light(c, (float)x, 0.6f, (float)y, 1.0f, 0.75f, 0.25f, 3.5f, 0.9f);
-        add_emit(c, EMIT_RUNE_DOWN, (float)x, 0.03f, (float)y, RGBA8(255, 190, 60, 255), 0);
-    } else {
-        build_floor(&c->opaque, x, y, VOXEL_STAIRS_UP, 0.0f, MAT_FLAGSTONE);
-        for (int i = 0; i < 4; i++) {
-            float zf = 0.5f - 0.125f - (float)i * 0.25f;
-            float ytop = 0.22f * (float)(i + 1);
-            v3 p = v3add(cen, m3apply(r, v3m(0, ytop * 0.5f, zf)));
-            mesh_box(&c->opaque, p, v3m(0.46f, ytop * 0.5f, 0.125f), r, &st);
-        }
-        add_light(c, (float)x, 1.2f, (float)y, 0.4f, 0.85f, 1.0f, 3.5f, 0.8f);
-        add_emit(c, EMIT_RUNE_UP, (float)x, 0.03f, (float)y, RGBA8(90, 220, 255, 255), 0);
+        return;
     }
+    case VOXEL_DOOR:
+        if (!(g_town && g_bld[y][x])) prop_door(m, fx, fz, door_ns(x, y), false, true);
+        return;
+    case VOXEL_MUSHROOM_GLOW:
+        prop_mushrooms(m, fx, fz, seed);
+        if (((x * 3 + y) % 3) == 0) add_light(c, v3m(fx, 0.6f, fz), 0.25f, 1.0f, 0.75f, 3.8f, 0.9f);
+        add_emit(c, EMIT_SPORE, v3m(fx, 0.4f, fz), RGBA8(120, 255, 190, 255), hash1f(seed) * 10);
+        return;
+    case VOXEL_TRAP: {
+        Mat plate = matc(MAT_TRAP, RGBA8(255, 236, 224, 255));
+        mesh_rbox(m, v3m(fx, -0.015f, fz), v3m(0.40f, 0.035f, 0.40f), 0.02f, m3identity(), &plate);
+        add_emit(c, EMIT_TRAP, v3m(fx, 0.04f, fz), RGBA8(255, 60, 40, 255), 0);
+        return;
+    }
+    case VOXEL_LAVA:
+        if ((x % 3) == 0 && (y % 3) == 0) add_light(c, v3m(fx, 0.5f, fz), 1.0f, 0.42f, 0.08f, 5.5f, 1.4f);
+        if ((seed & 7u) == 0) add_emit(c, EMIT_EMBER, v3m(fx, SURF_Y, fz), RGBA8(255, 140, 40, 255), hash2f(x, y) * 10);
+        return;
+    default: break;
+    }
+    if (voxel_is_crystal(t)) {
+        /*the more of its kind around it, the taller*/
+        int n = 0;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++) n += T(x + dx, y + dy) == t;
+        uint32_t col = crystal_color(t);
+        prop_crystal(m, fx, fz, seed, col, 0.72f + 0.10f * (float)n);
+        if (((x + y) & 1) == 0)
+            add_light(c, v3m(fx, 0.9f, fz), (float)(col & 255) / 255.0f, (float)((col >> 8) & 255) / 255.0f, (float)((col >> 16) & 255) / 255.0f, 4.2f, 0.62f);
+        add_emit(c, EMIT_SPARKLE, v3m(fx, 0.7f, fz), col, hash1f(seed) * 10);
+        return;
+    }
+    if (g_town) {
+        town_furniture(c, x, y);
+        if (t == VOXEL_GRASS && !g_bld[y][x]) town_grass(c, x, y);
+    } else if (t != VOXEL_WATER)
+        dungeon_scatter(c, x, y, t);
 }
 
-static void build_liquid(Chunk *c, int x, int y, bool lava) {
-    float bottom = lava ? -0.30f : -0.42f;
-    float surf = lava ? -0.12f : -0.10f;
-    /*bed*/
-    build_floor(&c->opaque, x, y, VOXEL_MUD, bottom, lava ? MAT_OBSIDIAN : MAT_MUD);
-    /*banks: vertical faces toward non-liquid neighbours*/
-    TileType self = lava ? VOXEL_LAVA : VOXEL_WATER;
-    for (int d = 0; d < 4; d++) {
-        TileType nb = T(x + DX[d], y + DY[d]);
-        if (nb == self || tile_is_block(nb)) continue;
-        /*face looks into the pool (inward): build on the neighbour edge*/
-        float x0 = x - 0.5f, x1 = x + 0.5f, z0 = y - 0.5f, z1 = y + 0.5f;
-        v3 a, b, n;
-        switch (d) {
-        case 0: a = v3m(x0, 0, z0); b = v3m(x1, 0, z0); n = v3m(0, 0, 1); break;
-        case 1: a = v3m(x1, 0, z0); b = v3m(x1, 0, z1); n = v3m(-1, 0, 0); break;
-        case 2: a = v3m(x1, 0, z1); b = v3m(x0, 0, z1); n = v3m(0, 0, -1); break;
-        default: a = v3m(x0, 0, z1); b = v3m(x0, 0, z0); n = v3m(1, 0, 0); break;
-        }
-        Mat bank = matc(MAT_ROCK, RGBA8(150, 140, 130, 255));
-        mesh_quad(&c->opaque, v3m(a.x, bottom, a.z), v3m(b.x, bottom, b.z), v3m(b.x, 0, b.z), v3m(a.x, 0, a.z), n, &bank,
-                  0, 0, 1, -bottom);
-    }
-    float x0 = x - 0.5f, x1 = x + 0.5f, z0 = y - 0.5f, z1 = y + 0.5f;
-    if (lava) {
-        Mat mt = matg(MAT_LAVA, RGBA8(230, 200, 190, 255), 0.62f);
-        mt.flags = SV_LAVA;
-        mesh_quad(&c->opaque, v3m(x0, surf, z1), v3m(x1, surf, z1), v3m(x1, surf, z0), v3m(x0, surf, z0), v3m(0, 1, 0), &mt,
-                  (float)x * 0.7f, (float)y * 0.7f + 0.7f, (float)x * 0.7f + 0.7f, (float)y * 0.7f);
-        if ((x % 3) == 0 && (y % 3) == 0) add_light(c, (float)x, 0.5f, (float)y, 1.0f, 0.42f, 0.08f, 5.5f, 1.3f);
-        if ((hash2i(x, y) & 7) == 0) add_emit(c, EMIT_EMBER, (float)x, surf, (float)y, RGBA8(255, 140, 40, 255), hash2f(x, y) * 10);
-    } else {
-        Mat mt = matc(MAT_WATER, RGBA8(170, 210, 235, 170));
-        mt.flags = SV_WATER;
-        mt.glow = 0.05f;
-        mesh_quad(&c->trans, v3m(x0, surf, z1), v3m(x1, surf, z1), v3m(x1, surf, z0), v3m(x0, surf, z0), v3m(0, 1, 0), &mt,
-                  (float)x * 0.5f, (float)y * 0.5f + 0.5f, (float)x * 0.5f + 0.5f, (float)y * 0.5f);
-    }
-}
-
-static void build_grass_tufts(Chunk *c, int x, int y) {
-    uint32_t h = hash2i(x * 31, y * 17);
-    if ((h & 3) != 0) return;
-    int n = 2 + (int)((h >> 3) % 3);
-    for (int i = 0; i < n; i++) {
-        uint32_t hh = hash_u32(h + (uint32_t)i * 3571u);
-        float ox = (hash1f(hh) - 0.5f) * 0.8f, oz = (hash1f(hh * 3u) - 0.5f) * 0.8f;
-        float ht = 0.12f + hash1f(hh * 5u) * 0.16f;
-        float a = hash1f(hh * 7u) * MX_TAU;
-        float dx = cosf(a) * 0.05f, dz = sinf(a) * 0.05f;
-        Mat mt = matc(MAT_LEAF, RGBA8(110, 200, 80, 255));
-        mt.flags = SV_FOLIAGE;
-        v3 b0 = v3m((float)x + ox - dx, 0, (float)y + oz - dz), b1 = v3m((float)x + ox + dx, 0, (float)y + oz + dz);
-        v3 tp = v3m((float)x + ox + dz * 0.6f, ht, (float)y + oz - dx * 0.6f);
-        mesh_tri(&c->opaque, b0, b1, tp, 0, 0, 1, 0, 0.5f, 1, v3m(0, 1, 0), &mt);
-    }
-}
-
-static void build_town_lamp(Chunk *c, int x, int y) {
-    Mat iron = matc(MAT_IRON, RGBA8(70, 66, 62, 255));
-    mesh_prism(&c->opaque, v3m((float)x, 0, (float)y), 0.06f, 0.045f, 1.8f, 6, m3identity(), &iron, false);
-    mesh_box(&c->opaque, v3m((float)x, 1.82f, (float)y), v3m(0.13f, 0.03f, 0.13f), m3identity(), &iron);
-    Mat glass = matg(MAT_WHITE, RGBA8(255, 220, 140, 255), 1.0f);
-    mesh_box(&c->opaque, v3m((float)x, 1.98f, (float)y), v3m(0.09f, 0.13f, 0.09f), m3identity(), &glass);
-    mesh_prism(&c->opaque, v3m((float)x, 2.11f, (float)y), 0.14f, 0.0f, 0.12f, 4, m3roty(0.785f), &iron, true);
-    add_light(c, (float)x, 2.0f, (float)y, 1.0f, 0.78f, 0.45f, 7.0f, 1.2f);
-    add_emit(c, EMIT_LAMP, (float)x, 1.98f, (float)y, RGBA8(255, 210, 140, 255), hash2f(x, y) * 10);
-}
+/* ------------------------------- chunks ------------------------------ */
 
 static void build_chunk(int cx, int cy) {
     Chunk *c = &g_chunks[cy][cx];
     mesh_reset(&c->opaque);
     mesh_reset(&c->trans);
-    c->nlights = 0;
-    c->nemit = 0;
+    c->nlights = c->nemit = 0;
     c->built = true;
     c->dirty = false;
+    c->version = ++g_version;
     int x0 = cx * CH, y0 = cy * CH;
+    read_tiles(x0, y0);
     for (int y = y0; y < y0 + CH && y < MAP_HEIGHT; y++)
         for (int x = x0; x < x0 + CH && x < MAP_WIDTH; x++) {
-            TileType t = M[y][x];
-            if (closed_shop_door(x, y)) {
-                build_floor(&c->opaque, x, y, VOXEL_COBBLE, 0.0f, floor_material(VOXEL_COBBLE));
-                build_door(c, x, y, true);
-                continue;
-            }
-            if (tile_is_block(t)) {
-                build_block(c, x, y, t);
-                continue;
-            }
-            switch (t) {
-            case VOXEL_WATER: build_liquid(c, x, y, false); break;
-            case VOXEL_LAVA: build_liquid(c, x, y, true); break;
-            case VOXEL_STAIRS_DOWN: build_stairs(c, x, y, true); break;
-            case VOXEL_STAIRS_UP: build_stairs(c, x, y, false); break;
-            default:
-                build_floor(&c->opaque, x, y, t, 0.0f, floor_material(t));
-                if (is_crystal(t)) build_crystal(c, x, y, t);
-                else if (t == VOXEL_MUSHROOM_GLOW) build_mushrooms(c, x, y);
-                else if (t == VOXEL_DOOR) build_door(c, x, y, false);
-                else if (t == VOXEL_GRASS) build_grass_tufts(c, x, y);
-                else if (t == VOXEL_TRAP) add_emit(c, EMIT_TRAP, (float)x, 0.02f, (float)y, RGBA8(255, 60, 40, 255), 0);
-                if (g_town && t == VOXEL_COBBLE && (hash2i(x * 13, y * 29) % 100) < 3) {
-                    /*lamps only next to the street edge (some wall/grass nearby)*/
-                    bool edge = false;
-                    for (int d = 0; d < 4; d++)
-                        if (T(x + DX[d], y + DY[d]) != VOXEL_COBBLE) edge = true;
-                    if (edge) build_town_lamp(c, x, y);
-                }
-                break;
-            }
+            Cell cell;
+            const TileInfo *ti = &g_ti[y - y0 + PAD][x - x0 + PAD];
+            read_cell(&cell, x, y, x0, y0);
+            if (ti->tile != VOXEL_STAIRS_DOWN) build_ground(c, &cell); /*the shaft needs its hole*/
+            build_walls(c, &cell);
+            if (ti->solid) wall_props(c, x, y);
+            tile_props(c, x, y, ti);
         }
-    c->empty = c->opaque.n == 0 && c->trans.n == 0;
+    if (g_town)
+        for (int i = 0; i < city_building_count() && i < MAX_BLD; i++) {
+            CityBuilding b = city_building(i);
+            int mx = b.x + b.size / 2, my = b.y + b.size / 2;
+            if (mx / CH != cx || my / CH != cy || !building_here(i)) continue;
+            prop_building(&c->opaque, &b, hash_u32((uint32_t)i * 77u + 5u), M[b.door_y][b.door_x] != VOXEL_DOOR);
+            if (!b.is_temple) add_light(c, v3m((float)mx, 1.55f, (float)my), 1.0f, 0.74f, 0.42f, 6.5f, 1.2f);
+        }
+    c->x0 = c->z0 = 1e9f;
+    c->x1 = c->z1 = c->y1 = -1e9f;
+    for (uint32_t i = 0; i < c->opaque.n; i++) {
+        const float *p = c->opaque.v[i].pos;
+        c->x0 = fminf(c->x0, p[0]);
+        c->x1 = fmaxf(c->x1, p[0]);
+        c->z0 = fminf(c->z0, p[2]);
+        c->z1 = fmaxf(c->z1, p[2]);
+        c->y1 = fmaxf(c->y1, p[1]);
+    }
 }
-
-/* ------------------------------------------------------------------ */
 
 void world_reset(bool town) {
     g_town = town;
-    init_shop_doors();
+    init_buildings();
     for (int y = 0; y < NCY; y++)
         for (int x = 0; x < NCX; x++) {
             g_chunks[y][x].built = false;
@@ -530,7 +987,8 @@ void world_reset(bool town) {
 
 bool world_is_town(void) { return g_town; }
 
-/*Mark chunks whose tiles changed (and neighbours: faces/AO depend on them).*/
+/*Mark the chunks whose tiles changed, and those that see the tile: shapes
+ * depend on the tiles around, a column on those two away.*/
 static void diff_map(const TileType map[MAP_HEIGHT][MAP_WIDTH]) {
     for (int y = 0; y < MAP_HEIGHT; y++) {
         const TileType *a = map[y];
@@ -538,67 +996,94 @@ static void diff_map(const TileType map[MAP_HEIGHT][MAP_WIDTH]) {
         if (memcmp(a, b, MAP_WIDTH) == 0) continue;
         for (int x = 0; x < MAP_WIDTH; x++) {
             if (a[x] == b[x]) continue;
-            int cx = x / CH, cy = y / CH;
-            for (int dy = -1; dy <= 1; dy++)
-                for (int dx = -1; dx <= 1; dx++) {
-                    int nx = (x + dx) / CH, ny = (y + dy) / CH;
-                    if (x + dx < 0 || y + dy < 0 || nx >= NCX || ny >= NCY) continue;
-                    g_chunks[ny][nx].dirty = true;
+            for (int dy = -2; dy <= 2; dy += 2)
+                for (int dx = -2; dx <= 2; dx += 2) {
+                    int nx = x + dx, ny = y + dy;
+                    if (nx < 0 || ny < 0 || nx >= MAP_WIDTH || ny >= MAP_HEIGHT) continue;
+                    g_chunks[ny / CH][nx / CH].dirty = true;
                 }
-            (void)cx; (void)cy;
+            if (g_town && g_bld[y][x]) { /*a shop opens or closes*/
+                CityBuilding bl = city_building(g_bld[y][x] - 1);
+                g_chunks[(bl.y + bl.size / 2) / CH][(bl.x + bl.size / 2) / CH].dirty = true;
+            }
         }
         memcpy(b, a, MAP_WIDTH);
     }
 }
 
-bool world_update(const TileType map[MAP_HEIGHT][MAP_WIDTH], uint32_t map_version, float fx, float fz, int radius) {
+void world_update(const TileType map[MAP_HEIGHT][MAP_WIDTH], uint32_t map_version, float fx, float fz, int radius, int quality) {
     M = map;
     if (map_version != g_built_version) {
         diff_map(map);
         g_built_version = map_version;
     }
-    int cx0 = (int)floorf((fx - radius) / CH), cx1 = (int)floorf((fx + radius) / CH);
-    int cy0 = (int)floorf((fz - radius) / CH), cy1 = (int)floorf((fz + radius) / CH);
+    if (quality != g_quality) {
+        g_quality = quality;
+        for (int i = 0; i < NCX * NCY; i++) g_chunks[i / NCX][i % NCX].dirty = true;
+    }
+    int cx0 = (int)floorf((fx - (float)radius) / CH), cx1 = (int)floorf((fx + (float)radius) / CH);
+    int cy0 = (int)floorf((fz - (float)radius) / CH), cy1 = (int)floorf((fz + (float)radius) / CH);
     if (cx0 < 0) cx0 = 0;
     if (cy0 < 0) cy0 = 0;
     if (cx1 >= NCX) cx1 = NCX - 1;
     if (cy1 >= NCY) cy1 = NCY - 1;
-    bool changed = (cx0 != g_vis_cx0 || cx1 != g_vis_cx1 || cy0 != g_vis_cy0 || cy1 != g_vis_cy1);
-    /*Rebuild budget: a handful of chunks per frame keeps hitches away;
-     * the visible set is rebuilt over a few frames at most.*/
-    int budget = 12;
-    while (budget > 0) {
-        /*nearest pending chunk first: the area around the player is
-         * always rebuilt before the horizon*/
+    /*nearest chunk first; what stands around the player is built at once,
+     * the horizon one chunk per frame*/
+    for (int done = 0;;) {
         int bx = -1, by = -1;
         float bd = 1e9f;
         for (int cy = cy0; cy <= cy1; cy++)
             for (int cx = cx0; cx <= cx1; cx++) {
                 Chunk *c = &g_chunks[cy][cx];
-                if (!(c->dirty || !c->built)) continue;
-                float dx = (float)(cx * CH + CH / 2) - fx, dz = (float)(cy * CH + CH / 2) - fz;
-                float d = dx * dx + dz * dz;
+                if (!c->dirty && c->built) continue;
+                float dx = (float)(cx * CH + CH / 2) - fx, dz = (float)(cy * CH + CH / 2) - fz, d = dx * dx + dz * dz;
                 if (d < bd) { bd = d; bx = cx; by = cy; }
             }
-        if (bx < 0) break;
+        if (bx < 0 || (done >= 1 && bd > 20.0f * 20.0f)) break;
         build_chunk(bx, by);
-        budget--;
-        changed = true;
+        done++;
     }
-    if (changed) {
-        g_vis_cx0 = cx0; g_vis_cx1 = cx1; g_vis_cy0 = cy0; g_vis_cy1 = cy1;
-        mesh_reset(&g_world);
-        for (int cy = cy0; cy <= cy1; cy++)
-            for (int cx = cx0; cx <= cx1; cx++)
-                if (g_chunks[cy][cx].built) mesh_append(&g_world, &g_chunks[cy][cx].opaque);
-        g_world_version++;
-    }
-    return changed;
+    /*what is far away is forgotten: it is cheap to build again*/
+    for (int cy = 0; cy < NCY; cy++)
+        for (int cx = 0; cx < NCX; cx++) {
+            Chunk *c = &g_chunks[cy][cx];
+            if (cx >= cx0 - 1 && cx <= cx1 + 1 && cy >= cy0 - 1 && cy <= cy1 + 1) continue;
+            if (!c->opaque.cap && !c->trans.cap) continue;
+            mesh_free(&c->opaque);
+            mesh_free(&c->trans);
+            c->nlights = c->nemit = 0;
+            c->built = false;
+        }
+    g_vis_cx0 = cx0; g_vis_cx1 = cx1; g_vis_cy0 = cy0; g_vis_cy1 = cy1;
+    g_nlist = 0;
+    for (int cy = cy0; cy <= cy1; cy++)
+        for (int cx = cx0; cx <= cx1; cx++) {
+            const Chunk *c = &g_chunks[cy][cx];
+            if (!c->built || !c->opaque.n) continue;
+            g_list[g_nlist++] = (GfxChunk){cy * NCX + cx, c->version, c->opaque.v, c->opaque.n, c->x0, c->z0, c->x1, c->z1, true};
+        }
 }
 
-const Mesh *world_mesh(uint32_t *version) {
-    *version = g_world_version;
-    return &g_world;
+/*The chunks to draw, marked visible when their box touches the view.*/
+const GfxChunk *world_chunks(uint32_t *n, const m4 *vp) {
+    for (uint32_t i = 0; i < g_nlist; i++) {
+        GfxChunk *g = &g_list[i];
+        const Chunk *c = &g_chunks[g->id / NCX][g->id % NCX];
+        int out[6] = {0};
+        for (int k = 0; k < 8; k++) {
+            float p[4] = {(k & 1) ? c->x1 : c->x0, (k & 2) ? c->y1 : -1.6f, (k & 4) ? c->z1 : c->z0, 1}, q[4];
+            m4xform4(vp, p, q);
+            for (int a = 0; a < 3; a++) {
+                out[a * 2] += q[a] < -q[3];
+                out[a * 2 + 1] += q[a] > q[3];
+            }
+        }
+        g->visible = true;
+        for (int a = 0; a < 6; a++)
+            if (out[a] == 8) g->visible = false;
+    }
+    *n = g_nlist;
+    return g_list;
 }
 
 void world_append_trans(Mesh *dst) {
@@ -606,6 +1091,33 @@ void world_append_trans(Mesh *dst) {
     for (int cy = g_vis_cy0; cy <= g_vis_cy1; cy++)
         for (int cx = g_vis_cx0; cx <= g_vis_cx1; cx++)
             if (g_chunks[cy][cx].built) mesh_append(dst, &g_chunks[cy][cx].trans);
+}
+
+/*Roofs: they open when the hero walks in, so they are drawn every frame.*/
+void world_append_roofs(Mesh *dst, float px, float pz, float dt) {
+    if (!g_town || !M) return;
+    for (int i = 0; i < city_building_count() && i < MAX_BLD; i++) {
+        CityBuilding b = city_building(i);
+        if (b.is_temple) continue;
+        float mx = (float)b.x + (float)(b.size - 1) * 0.5f, mz = (float)b.y + (float)(b.size - 1) * 0.5f, h = (float)b.size * 0.5f;
+        float dx = px - mx, dz = pz - mz;
+        bool inside = fabsf(dx) < h - 0.1f && fabsf(dz) < h - 0.1f;
+        g_roof_alpha[i] = damp(g_roof_alpha[i], inside ? 0.0f : 1.0f, 7.0f, dt);
+        if (dx * dx + dz * dz > 46.0f * 46.0f || !building_here(i)) continue;
+        prop_roof(dst, &b, hash_u32((uint32_t)i * 77u + 5u), g_roof_alpha[i]);
+    }
+}
+
+/*How low the ground is at a point: whoever wades stands in the water.*/
+float world_ground_y(float x, float z) {
+    if (!M) return 0;
+    int tx = (int)floorf(x + 0.5f), ty = (int)floorf(z + 0.5f);
+    float wx[3], wz[3], w = 0;
+    spline(x - (float)tx, wx);
+    spline(z - (float)ty, wz);
+    for (int k = 0; k < 9; k++)
+        if (T(tx + k % 3 - 1, ty + k / 3 - 1) == VOXEL_WATER) w += wx[k % 3] * wz[k / 3];
+    return w > 0 ? fmaxf(bed_y(w, 0), -0.30f) : 0;
 }
 
 int world_collect_lights(GfxLight *out, int max, float px, float pz, float radius) {

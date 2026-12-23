@@ -35,23 +35,30 @@
 #include <string.h>
 #include <sys/time.h>
 
-/*Game clock: one round = 200 ms of real time (5 rounds/s). A full game
- * day is 1440 rounds = 4.8 minutes of real time. The server's main loop
- * drives update_world() through a fixed-step accumulator (TICK_MS, with
- * MAX_TICK_CATCHUP_MS of catch-up) so the simulation speed is the same
- * at 1 client or 64. NOTE: every in-game timer expressed in rounds
- * (hunger, light, trap respawns, ...) inherits this scale — when tuning
- * a constant, convert it: 1 round = 0.2 s real.*/
-#define TICK_MS             200LL
-#define MAX_TICK_CATCHUP_MS (5LL * TICK_MS)
+/*The world runs in real time: there is no global tick. Every creature,
+ * character and cloud has its own clocks (server_world.c, "Real time"),
+ * and what one does is told to the clients the moment it happens.
+ *
+ * BEAT_MS only gives the unit of the durations written in the data and in
+ * the rules ("3 rounds"): a round is 200 ms, counted by each creature from
+ * its own start. A game day is 1440 rounds = 4.8 minutes.*/
+#define BEAT_MS            200LL
+/*A duration of the rules in real time, for the messages to the players.*/
+#define beats_text(buf, cap, rounds) duration_text((buf), (cap), (long long)(rounds) * BEAT_MS)
+#define BEATS_TEXT(rounds)           beats_text((char[32]){0}, 32, (rounds))
+/*The world never jumps ahead by more than this after a stall.*/
+#define MAX_CATCHUP_MS     1000LL
+/*How often the main loop lets time pass: well under a frame of a client,
+ * so nothing a creature does waits for a visible moment.*/
+#define WORLD_STEP_MS      10
 
 // Global constants
 /*Population/respawn tuning, defined only here: do not redefine them
  * anywhere else.*/
-#define RESPAWN_TICKS       120 //~2 min at 6s/tick
+#define RESPAWN_TICKS       120 //rounds: 24 s
 #define DENSITY_CHECK       50  //every N global rounds
 #define DENSITY_MIN_PCT     40  //emergency spawn if < 40% active
-#define RESPAWN_TRAPS_TICKS 300 // ~30 min
+#define RESPAWN_TRAPS_TICKS 300 //rounds: 1 min
 /*% chance that a kill will generate a loot item*/
 #define LOOT_DROP_CHANCE 60
 

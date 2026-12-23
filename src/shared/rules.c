@@ -18,6 +18,7 @@
  */
 
 #include "rules.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include <strings.h>
@@ -304,4 +305,23 @@ Ability ability_from_name(const char *name) {
         }
     }
     return ABILITY_NONE;
+}
+
+const char *duration_text(char *buf, size_t cap, long long ms) {
+    if (ms < 0) {
+        ms = 0;
+    }
+    if (ms < 10000) {
+        long long tenths = (ms + 50) / 100;
+        if (tenths % 10 == 0) {
+            snprintf(buf, cap, "%lld second%s", tenths / 10, tenths == 10 ? "" : "s");
+        } else {
+            snprintf(buf, cap, "%lld.%lld seconds", tenths / 10, tenths % 10);
+        }
+    } else if (ms < 120000) {
+        snprintf(buf, cap, "%lld seconds", (ms + 500) / 1000);
+    } else {
+        snprintf(buf, cap, "%lld minutes", (ms + 30000) / 60000);
+    }
+    return buf;
 }

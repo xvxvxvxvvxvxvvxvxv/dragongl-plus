@@ -59,7 +59,7 @@ features and ready-to-play builds: **download, unzip, double-click — nothing t
 
 **Three ways to play**
 
-- 🧙 **Play Solo** — create a hero and *Begin the Descent*. The game starts a private world
+- 🧙 **Play Solo** — create a hero and *Start the adventure*. The game starts a private world
   on your computer; saves live in `%APPDATA%\DragonGL\solo` (Windows) or
   `~/.config/dragongl/solo` (Linux).
 - 🤝 **Join a Server** — enter the address, port and server password of a friend's server
@@ -86,12 +86,15 @@ Checksums (`SHA256SUMS.txt`) and older versions are on the
 <td width="50%" valign="top">
 
 ### 🎨 Graphics
-- One renderer for **OpenGL 3.3** and **Vulkan 1.3**, identical look; Vulkan
-  falls back to OpenGL automatically when unavailable.
-- Procedural textures (stone, brick, wood, grass, water, lava, crystal…).
-- Voxel-style animated models for heroes and every monster family.
-- Ambient occlusion, up to 32 dynamic lights, animated water and lava,
-  swaying foliage, day/night cycle in the village.
+- A **smooth, organic world**: curved walls and shores, floors that blend
+  into one another, trees, houses and temples. No blocks.
+- **Jointed, animated models** for heroes and every monster family, in the
+  clothes and with the weapons of their class.
+- One renderer for **OpenGL 3.3** and **Vulkan 1.3**; Vulkan adds sun
+  shadows and ambient occlusion, and falls back to OpenGL when unavailable.
+- HDR light and bloom, up to 32 dynamic lights, animated water and lava,
+  swaying foliage, day and night in the village.
+- Procedural textures: no image files, nothing to download.
 - Fog of war with memory, walls that fade when they hide your hero.
 - Particles, flashes, screen shake, floating damage numbers.
 
@@ -99,6 +102,9 @@ Checksums (`SHA256SUMS.txt`) and older versions are on the
 <td width="50%" valign="top">
 
 ### 🖱️ Interface
+- **Made for a first game**: a guide of seven steps, a golden arrow on the
+  ground, <kbd>V</kbd> to walk there or explore, one-page hero creation, signs
+  over the shops, help in plain words.
 - New menus: title screen over a live dungeon, hero list, character
   creation with a 3D preview, settings, how-to-play, credits.
 - HUD with portrait, HP/XP, minimap, objective tracker, hotbar,
@@ -114,6 +120,10 @@ Checksums (`SHA256SUMS.txt`) and older versions are on the
 <td valign="top">
 
 ### ⚔️ Gameplay & quality of life
+- **Real time**: no turns and no server tick. Every creature follows its own
+  clock and your step shows the moment you press the key.
+- Up to level 3 a fall costs nothing; later the arrow leads back to your
+  tombstone. The best ability rolls go where your class needs them.
 - Click to walk (A* pathfinding), attack, talk, pick up; camera-relative WASD.
 - Auto-attack, <kbd>Tab</kbd> targeting, <kbd>Space</kbd> attacks the nearest foe.
 - **Travel**: right-click an explored spot on the map to walk there.
@@ -152,7 +162,8 @@ All controls are also listed in the game: press <kbd>F1</kbd> or <kbd>H</kbd>.
 | **Mouse wheel** · <kbd>Home</kbd> | zoom · reset the camera |
 | <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> · arrows · numpad | move (relative to the camera) |
 | <kbd>Space</kbd> · <kbd>Tab</kbd> | attack the nearest enemy · cycle targets |
-| <kbd>F</kbd> · <kbd>G</kbd> | interact (doors, merchants, stairs) · pick up |
+| <kbd>F</kbd> · <kbd>G</kbd> | interact (merchants, fountains, stairs…) · pick up |
+| <kbd>V</kbd> | walk where the golden arrow points, or explore |
 | <kbd>I</kbd> <kbd>C</kbd> <kbd>K</kbd> <kbd>M</kbd> <kbd>H</kbd> | inventory · character · spells · map · guide |
 | <kbd>1</kbd>–<kbd>4</kbd> · <kbd>5</kbd>–<kbd>0</kbd> | belt potions · spell hotbar |
 | <kbd>Enter</kbd> | chat and commands (<kbd>Tab</kbd> completes) |
@@ -177,7 +188,7 @@ dojos, healing fountains and class statues. Every floor below is darker and dead
 | 🎲 **d20 rule set** | polyhedral dice, advantage/disadvantage, AC, proficiency, saving throws, levels 1–20 |
 | 🧪 **Survival** | hunger and exhaustion, 15+ status conditions, resistances and vulnerabilities, NPC morale |
 | ⚠️ **Traps, mining, economy** | disarm or salvage traps, dig gold and silver veins, haggle with a reactive market |
-| 🪦 **Death matters** | fallen heroes leave a tombstone with their gear |
+| 🪦 **Death matters** | from level 4 fallen heroes leave a tombstone with their gear |
 
 <details>
 <summary><b>🧬 52 playable races</b></summary>

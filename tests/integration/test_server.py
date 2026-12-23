@@ -382,13 +382,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(again.position, here)
 
     def test_shutdown_logs_the_round_times(self):
-        """The [PERF] line of the shutdown: rounds played and their p50,
+        """The [PERF] line of the shutdown: steps of the world and their p50,
         p99 and maximum, as dm_telemetry shows them while running."""
         p = self.player("timed")
         time.sleep(1.2)  # a few rounds
         self.restart_server()
         self.assertRegex(self.server_log_text(),
-                         r"\[PERF\s*\] total: \d+ rounds, round p50 [\d.]+ p99 [\d.]+ "
+                         r"\[PERF\s*\] total: \d+ world steps, step p50 [\d.]+ p99 [\d.]+ "
                          r"max [\d.]+ ms \(\d+ over 50 ms\)")
         del p
 

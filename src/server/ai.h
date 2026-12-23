@@ -56,6 +56,8 @@ bool npc_is_ally(const NPC *npc);
 
 // Main update function called by the server
 void ai_update_npc(Game *game, NPC *npc, Client *clients, int num_clients, bool new_round);
+/*True if a character (or, for an ally, an enemy) is in its sight.*/
+bool ai_sees_target(Game *game, NPC *npc);
 
 //Boss-specific behaviors
 AINodeStatus ai_void_crawler_behavior(Game *game, NPC *npc, Client *clients, int num_clients,

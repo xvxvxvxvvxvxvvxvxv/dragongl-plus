@@ -313,7 +313,7 @@ int test_spec_status_sheet(void) {
     snprintf(ac_text, sizeof(ac_text), "AC:%d", expected);
     CHECK(said(ac_text), "the sheet does not show AC %d", expected);
     CHECK(said("Prof:+3"), "a level-5 character has proficiency +3");
-    CHECK(said("Poisoned (5 rounds)"), "the condition is not named");
+    CHECK(said("Poisoned (1 second)"), "the condition is not named");
     return 0;
 }
 

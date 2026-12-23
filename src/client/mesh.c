@@ -91,7 +91,8 @@ static inline void sv_set(SVert *s, v3 p, v3 n, float u, float v, const Mat *mt,
     s->pos[0] = p.x; s->pos[1] = p.y; s->pos[2] = p.z;
     s->nrm[0] = n.x; s->nrm[1] = n.y; s->nrm[2] = n.z;
     s->uv[0] = u; s->uv[1] = v;
-    s->layer = (float)mt->layer;
+    s->layer = s->layer2 = (float)mt->layer;
+    s->blend = 0;
     s->glow = mt->glow;
     s->flags = (float)(mt->flags | (cut > 0.5f ? SV_CUT : 0));
     memcpy(s->col, &col, 4);
@@ -188,6 +189,248 @@ void mesh_prism(Mesh *m, v3 b, float rb, float rt, float h, int sides, m3 r, con
             }
         }
     }
+}
+
+/* ------------------------------ smooth ------------------------------- */
+
+static void put_grid(Mesh *m, const v3 *P, const v3 *N, const float *U, const float *V, const uint32_t *C, const float *G,
+                     int cols, int rows, const Mat *mt) {
+    /*cols+1 x rows+1 points; quads (i, j) .. (i+1, j+1)*/
+    SVert *s = mesh_alloc(m, (uint32_t)(cols * rows * 6));
+    if (!s) return;
+    int w = cols + 1;
+    Mat t = *mt;
+    for (int j = 0; j < rows; j++)
+        for (int i = 0; i < cols; i++) {
+            int q[6] = {j * w + i, j * w + i + 1, (j + 1) * w + i + 1, j * w + i, (j + 1) * w + i + 1, (j + 1) * w + i};
+            for (int k = 0; k < 6; k++, s++) {
+                int a = q[k];
+                if (G) t.glow = G[a / w];
+                sv_set(s, P[a], N[a], U[a], V[a], &t, C ? C[a / w] : mt->col, 0);
+            }
+        }
+}
+
+void mesh_ellipsoid(Mesh *m, v3 c, v3 r, m3 rot, const Mat *mt, int seg, int rings) {
+    if (seg > LOFT_MAX_SIDES) seg = LOFT_MAX_SIDES;
+    if (rings > 16) rings = 16;
+    v3 P[(LOFT_MAX_SIDES + 1) * 17], N[(LOFT_MAX_SIDES + 1) * 17];
+    float U[(LOFT_MAX_SIDES + 1) * 17], V[(LOFT_MAX_SIDES + 1) * 17];
+    float us = mt->uvs * 3.0f * (r.x + r.z), vs = mt->uvs * 3.0f * r.y;
+    for (int j = 0; j <= rings; j++) {
+        float a = MX_PI * (float)j / (float)rings - MX_PI * 0.5f, cy = sinf(a), cr = cosf(a);
+        for (int i = 0; i <= seg; i++) {
+            float b = MX_TAU * (float)i / (float)seg;
+            v3 d = v3m(cosf(b) * cr, cy, -sinf(b) * cr);
+            int k = j * (seg + 1) + i;
+            P[k] = v3add(c, m3apply(rot, v3m(d.x * r.x, d.y * r.y, d.z * r.z)));
+            N[k] = v3norm(m3apply(rot, v3m(d.x / r.x, d.y / r.y, d.z / r.z)));
+            U[k] = (float)i / (float)seg * us;
+            V[k] = (float)j / (float)rings * vs;
+        }
+    }
+    put_grid(m, P, N, U, V, NULL, NULL, seg, rings, mt);
+}
+
+float noise3(float x, float y, float z, uint32_t seed) {
+    int xi = (int)floorf(x), yi = (int)floorf(y), zi = (int)floorf(z);
+    float f[3] = {x - (float)xi, y - (float)yi, z - (float)zi};
+    for (int i = 0; i < 3; i++) f[i] = f[i] * f[i] * (3 - 2 * f[i]);
+    float s = 0;
+    for (int k = 0; k < 8; k++) {
+        int a = k & 1, b = (k >> 1) & 1, c = k >> 2;
+        uint32_t h = hash_u32((uint32_t)(xi + a) * 73856093u ^ (uint32_t)(yi + b) * 19349663u ^ (uint32_t)(zi + c) * 83492791u ^ seed);
+        s += (float)(h & 0xFFFF) / 32767.5f * (a ? f[0] : 1 - f[0]) * (b ? f[1] : 1 - f[1]) * (c ? f[2] : 1 - f[2]);
+    }
+    return s - 1.0f;
+}
+
+void mesh_blob(Mesh *m, v3 c, v3 r, m3 rot, float amp, float freq, uint32_t seed, const Mat *mt, int seg, int rings) {
+    if (seg > LOFT_MAX_SIDES) seg = LOFT_MAX_SIDES;
+    if (rings > 16) rings = 16;
+    int w = seg + 1;
+    v3 P[(LOFT_MAX_SIDES + 1) * 17], N[(LOFT_MAX_SIDES + 1) * 17];
+    float U[(LOFT_MAX_SIDES + 1) * 17], V[(LOFT_MAX_SIDES + 1) * 17];
+    float so = (float)(seed & 255) * 1.7f;
+    float us = roundf(fmaxf(1.0f, mt->uvs * 3.0f * (r.x + r.z))), vs = mt->uvs * 3.0f * r.y;
+    for (int j = 0; j <= rings; j++) {
+        float a = MX_PI * (float)j / (float)rings - MX_PI * 0.5f, cy = sinf(a), cr = cosf(a);
+        for (int i = 0; i <= seg; i++) {
+            float b = MX_TAU * (float)(i % seg) / (float)seg;
+            v3 d = v3m(cosf(b) * cr, cy, -sinf(b) * cr);
+            float k = 1.0f + amp * noise3(d.x * freq + so, d.y * freq, d.z * freq, seed) +
+                      amp * 0.4f * noise3(d.x * freq * 2.3f, d.y * freq * 2.3f + so, d.z * freq * 2.3f, seed + 9u);
+            int q = j * w + i;
+            P[q] = v3add(c, m3apply(rot, v3m(d.x * r.x * k, d.y * r.y * k, d.z * r.z * k)));
+            U[q] = (float)i / (float)seg * us;
+            V[q] = (float)j / (float)rings * vs;
+        }
+    }
+    for (int j = 0; j <= rings; j++)
+        for (int i = 0; i <= seg; i++) {
+            v3 out = v3sub(P[j * w + i], c);
+            if (j == 0 || j == rings) { N[j * w + i] = v3norm(out); continue; }
+            v3 du = v3sub(P[j * w + (i < seg ? i + 1 : 1)], P[j * w + (i ? i - 1 : seg - 1)]);
+            v3 dv = v3sub(P[(j + 1) * w + i], P[(j - 1) * w + i]), n = v3norm(v3cross(du, dv));
+            N[j * w + i] = v3dot(n, out) < 0 ? v3scale(n, -1.0f) : n;
+        }
+    put_grid(m, P, N, U, V, NULL, NULL, seg, rings, mt);
+}
+
+void mesh_loft(Mesh *m, const LoftRing *r, int n, int sides, const Mat *mt, int caps, float urep) {
+    if (n < 2) return;
+    if (n > LOFT_MAX_RINGS) n = LOFT_MAX_RINGS;
+    if (sides > LOFT_MAX_SIDES) sides = LOFT_MAX_SIDES;
+    enum { W = LOFT_MAX_SIDES + 1 };
+    static _Thread_local v3 P[W * LOFT_MAX_RINGS], N[W * LOFT_MAX_RINGS];
+    static _Thread_local float U[W * LOFT_MAX_RINGS], V[W * LOFT_MAX_RINGS];
+    uint32_t C[LOFT_MAX_RINGS];
+    float G[LOFT_MAX_RINGS];
+    int w = sides + 1;
+    float len = 0;
+    for (int j = 0; j < n; j++) {
+        if (j) len += v3len(v3sub(r[j].c, r[j - 1].c));
+        C[j] = r[j].col;
+        G[j] = r[j].glow > 0 ? r[j].glow : mt->glow;
+        for (int i = 0; i <= sides; i++) {
+            float a = MX_TAU * (float)i / (float)sides, x = cosf(a), z = sinf(a);
+            if (r[j].sq > 0) { /*towards a rounded square*/
+                float k = 1.0f / powf(powf(fabsf(x), 5.0f) + powf(fabsf(z), 5.0f), 0.2f);
+                k = 1.0f + (k - 1.0f) * r[j].sq;
+                x *= k;
+                z *= k;
+            }
+            P[j * w + i] = v3add(r[j].c, v3add(v3scale(r[j].ax, x * r[j].rx), v3scale(r[j].az, z * r[j].rz)));
+            U[j * w + i] = (float)i / (float)sides * urep;
+            V[j * w + i] = len * mt->uvs;
+        }
+    }
+    for (int j = 0; j < n; j++) {
+        int j0 = j ? j - 1 : 0, j1 = j < n - 1 ? j + 1 : n - 1;
+        for (int i = 0; i <= sides; i++) {
+            int i0 = i ? i - 1 : sides - 1, i1 = i < sides ? i + 1 : 1;
+            v3 du = v3sub(P[j * w + i1], P[j * w + i0]), dv = v3sub(P[j1 * w + i], P[j0 * w + i]);
+            v3 nn = v3cross(dv, du), out = v3sub(P[j * w + i], r[j].c);
+            if (v3dot(nn, nn) < 1e-14f) nn = v3dot(out, out) > 1e-12f ? out : v3sub(r[j1].c, r[j0].c);
+            nn = v3norm(nn);
+            N[j * w + i] = v3dot(nn, out) < -1e-5f ? v3scale(nn, -1.0f) : nn;
+        }
+    }
+    put_grid(m, P, N, U, V, C, G, sides, n - 1, mt);
+    for (int e = 0; e < 2; e++) {
+        if (!(caps & (1 << e))) continue;
+        int j = e ? n - 1 : 0;
+        v3 nn = v3norm(e ? v3sub(r[n - 1].c, r[n - 2].c) : v3sub(r[0].c, r[1].c));
+        Mat t = *mt;
+        t.col = C[j];
+        t.glow = G[j];
+        for (int i = 0; i < sides; i++) {
+            v3 a = P[j * w + i], b = P[j * w + i + 1];
+            mesh_tri(m, e ? a : b, e ? b : a, r[j].c, 0, 0, 0.3f, 0, 0.15f, 0.3f, nn, &t);
+        }
+    }
+}
+
+void mesh_tube(Mesh *m, const v3 *p, const float *rad, int n, int sides, v3 side, float flat, const Mat *mt, int caps) {
+    LoftRing r[LOFT_MAX_RINGS];
+    if (n > LOFT_MAX_RINGS) n = LOFT_MAX_RINGS;
+    v3 sd = side;
+    float rmax = 0;
+    for (int i = 0; i < n; i++) {
+        v3 t = v3norm(v3sub(p[i < n - 1 ? i + 1 : i], p[i ? i - 1 : 0]));
+        sd = v3sub(sd, v3scale(t, v3dot(sd, t)));
+        if (v3dot(sd, sd) < 1e-6f) sd = v3cross(t, fabsf(t.y) < 0.9f ? v3m(0, 1, 0) : v3m(1, 0, 0));
+        sd = v3norm(sd);
+        r[i].c = p[i];
+        r[i].ax = sd;
+        r[i].az = v3cross(sd, t);
+        r[i].rx = rad[i];
+        r[i].rz = rad[i] * flat;
+        r[i].sq = 0;
+        r[i].col = mt->col;
+        r[i].glow = 0;
+        rmax = fmaxf(rmax, rad[i]);
+    }
+    float urep = fmaxf(1.0f, roundf(rmax * 6.28f * mt->uvs));
+    mesh_loft(m, r, n, sides, mt, caps, urep);
+}
+
+void mesh_lathe(Mesh *m, v3 base, const float (*prof)[2], int n, int sides, m3 rot, float s, const Mat *mt) {
+    LoftRing r[LOFT_MAX_RINGS];
+    if (n > LOFT_MAX_RINGS) n = LOFT_MAX_RINGS;
+    v3 ax = m3apply(rot, v3m(1, 0, 0)), az = m3apply(rot, v3m(0, 0, -1));
+    float rmax = 0;
+    for (int i = 0; i < n; i++) {
+        r[i].c = v3add(base, m3apply(rot, v3m(0, prof[i][1] * s, 0)));
+        r[i].ax = ax;
+        r[i].az = az;
+        r[i].rx = r[i].rz = fmaxf(prof[i][0] * s, 1e-4f);
+        r[i].sq = 0;
+        r[i].col = mt->col;
+        r[i].glow = 0;
+        rmax = fmaxf(rmax, r[i].rx);
+    }
+    mesh_loft(m, r, n, sides, mt, 0, fmaxf(1.0f, roundf(rmax * 6.28f * mt->uvs)));
+}
+
+void mesh_rbox(Mesh *m, v3 c, v3 h, float b, m3 r, const Mat *mt) {
+    /*three slabs' worth of faces, joined by the bevels: 26 facets*/
+    b = fminf(b, 0.95f * fminf(h.x, fminf(h.y, h.z)));
+    v3 in = v3m(h.x - b, h.y - b, h.z - b);
+    static const int F[6][3] = {{0, 1, 2}, {0, -1, 2}, {1, 1, 0}, {1, -1, 0}, {2, 1, 1}, {2, -1, 1}};
+    float H[3] = {h.x, h.y, h.z}, I[3] = {in.x, in.y, in.z};
+#define PT(x, y, z) v3add(c, m3apply(r, v3m(x, y, z)))
+    for (int f = 0; f < 6; f++) {
+        int a = F[f][0], sg = F[f][1], u = (a + 1) % 3, w = (a + 2) % 3;
+        v3 p[4];
+        static const int Q[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        for (int k = 0; k < 4; k++) {
+            float q[3];
+            int kk = sg > 0 ? k : 3 - k;
+            q[a] = H[a] * (float)sg;
+            q[u] = I[u] * (float)Q[kk][0];
+            q[w] = I[w] * (float)Q[kk][1];
+            p[k] = PT(q[0], q[1], q[2]);
+        }
+        float nn[3] = {0, 0, 0};
+        nn[a] = (float)sg;
+        mesh_quad(m, p[0], p[1], p[2], p[3], m3apply(r, v3m(nn[0], nn[1], nn[2])), mt, 0, 0, 2 * I[u] * mt->uvs, 2 * I[w] * mt->uvs);
+    }
+    /*edges*/
+    for (int a = 0; a < 3; a++) {
+        int u = (a + 1) % 3, w = (a + 2) % 3;
+        for (int k = 0; k < 4; k++) {
+            float su = (k & 1) ? 1.0f : -1.0f, sw = (k & 2) ? 1.0f : -1.0f;
+            float p[4][3];
+            for (int e = 0; e < 2; e++) {
+                float t = e ? I[a] : -I[a];
+                p[e][a] = t; p[e][u] = H[u] * su; p[e][w] = I[w] * sw;
+                p[3 - e][a] = t; p[3 - e][u] = I[u] * su; p[3 - e][w] = H[w] * sw;
+            }
+            float nu[3] = {0, 0, 0}, nw[3] = {0, 0, 0};
+            nu[u] = su;
+            nw[w] = sw;
+            v3 n0 = m3apply(r, v3m(nu[0], nu[1], nu[2])), n1 = m3apply(r, v3m(nw[0], nw[1], nw[2]));
+            SVert *s = mesh_alloc(m, 6);
+            if (!s) return;
+            v3 q[4];
+            for (int e = 0; e < 4; e++) q[e] = PT(p[e][0], p[e][1], p[e][2]);
+            float L = 2 * I[a] * mt->uvs;
+            sv_set(&s[0], q[0], n0, 0, 0, mt, mt->col, 0);
+            sv_set(&s[1], q[1], n0, L, 0, mt, mt->col, 0);
+            sv_set(&s[2], q[2], n1, L, b, mt, mt->col, 0);
+            s[3] = s[0];
+            s[4] = s[2];
+            sv_set(&s[5], q[3], n1, 0, b, mt, mt->col, 0);
+        }
+    }
+    /*corners*/
+    for (int k = 0; k < 8; k++) {
+        float sx = (k & 1) ? 1.0f : -1.0f, sy = (k & 2) ? 1.0f : -1.0f, sz = (k & 4) ? 1.0f : -1.0f;
+        mesh_tri(m, PT(h.x * sx, in.y * sy, in.z * sz), PT(in.x * sx, h.y * sy, in.z * sz), PT(in.x * sx, in.y * sy, h.z * sz),
+                 0, 0, b, 0, 0, b, v3norm(m3apply(r, v3m(sx, sy, sz))), mt);
+    }
+#undef PT
 }
 
 void mesh_billboard(Mesh *m, v3 c, float size, v3 right, v3 up, float rot, const Mat *mt) {

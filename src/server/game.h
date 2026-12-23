@@ -52,7 +52,9 @@ struct Game {
     Client *clients;    /*MAX_CLIENTS slots*/
     NPC *npcs;          /*MAX_NPCS slots*/
     NpcPools pools;     /*The merchants' shops and the loot of the NPCs*/
-    int total_turns;    /*Rounds played since the world was created*/
+    int total_turns;    /*Age of the world in rounds (BEAT_MS each): the calendar*/
+    int64_t clock_ms;   /*The world clock: ms simulated since the server started*/
+    int64_t calendar_ms; /*When the calendar next moves on (world clock)*/
     int next_id;        /*Next entity id to hand out*/
     int npc_alloc_hint; /*Where npc_alloc() resumes its search*/
     WorldEvent event;

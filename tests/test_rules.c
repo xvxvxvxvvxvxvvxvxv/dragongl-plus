@@ -11,7 +11,9 @@
  */
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
+#include "map.h"
 #include "rules.h"
 
 static int g_failures = 0;
@@ -132,6 +134,22 @@ int main(void) {
     }
     CHECK(n == 1);
     CHECK(per[0].duration_rounds == 1);
+
+    /*durations in words (DragonGL+)*/
+    static const struct {
+        long long ms;
+        const char *text;
+    } k_spans[] = {{200, "0.2 seconds"}, {1000, "1 second"},    {3000, "3 seconds"},
+                   {9960, "10 seconds"}, {20000, "20 seconds"}, {119000, "119 seconds"},
+                   {120000, "2 minutes"}, {1600000, "27 minutes"}, {-5, "0 seconds"}};
+    for (size_t i = 0; i < sizeof(k_spans) / sizeof(k_spans[0]); i++) {
+        char span[32];
+        CHECK(strcmp(duration_text(span, sizeof(span), k_spans[i].ms), k_spans[i].text) == 0);
+    }
+
+    /*obsidian and gold veins are ground to walk on, for client and server*/
+    CHECK(voxel_passable(VOXEL_OBSIDIAN) && voxel_passable(VOXEL_GOLD_VEIN));
+    CHECK(!voxel_passable(VOXEL_WALL) && !voxel_passable(VOXEL_ROCK));
 
     if (g_failures == 0) {
         printf("test_rules: all passed\n");

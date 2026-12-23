@@ -39,6 +39,9 @@ void send_detailed_state(Game *game, Client *c);
 void broadcast_spell_vfx(Game *game, int sx, int sy, int tx, int ty, int vfx_type, float r, float g,
                          float b, int floor_id);
 void broadcast_nearby_entities(Client *c, Game *game);
+/*Every NPC that moved, changed its hit points or appeared since the last
+ * call, to the clients wants() accepts that can perceive it.*/
+void push_npc_changes(Game *game, bool (*wants)(const Client *));
 /* Tell all clients on old_floor that c left it (hp<=0 removal message).
  * Call it whenever a player's floor_id changes (stairs, teleport, ...).*/
 void notify_player_left_floor(Game *game, Client *c, int old_floor);

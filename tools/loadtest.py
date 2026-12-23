@@ -47,7 +47,7 @@ READY_MARK = "Server ready!"
 SANITIZER_MARKS = ("ERROR: AddressSanitizer", "WARNING: ThreadSanitizer",
                    "ERROR: ThreadSanitizer", "runtime error:", "ERROR: LeakSanitizer")
 PERF_TOTAL = re.compile(
-    r"\[PERF\s*\].*total: (\d+) rounds, round p50 ([\d.]+) p99 ([\d.]+) max ([\d.]+) ms "
+    r"\[PERF\s*\].*total: (\d+) (?:rounds, round|world steps, step) p50 ([\d.]+) p99 ([\d.]+) max ([\d.]+) ms "
     r"\((\d+) over")
 # The server accepts 8 connections that have not logged in yet per address.
 LOGIN_BATCH = 6

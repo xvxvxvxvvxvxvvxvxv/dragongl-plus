@@ -156,8 +156,8 @@ static void report(Client *caster, const SpellTemplate *sp, const SpellCaster *s
                         o->damage, damage_type_to_name(e->damage_type), n->hp, n->max_hp);
     }
     if (o->condition) {
-        snprintf(line + len, sizeof(line) - (size_t)len, ", %s %d round%s",
-                 condition_to_name(e->condition), rounds, rounds == 1 ? "" : "s");
+        snprintf(line + len, sizeof(line) - (size_t)len, ", %s for %s",
+                 condition_to_name(e->condition), BEATS_TEXT(rounds));
     } else if (o->landed && e->condition < MAX_CONDITIONS && e->roll != SPELL_ROLL_SAVE) {
         snprintf(line + len, sizeof(line) - (size_t)len, ", resists %s",
                  condition_to_name(e->condition));
@@ -310,8 +310,8 @@ static void cast_buff(Game *game, Client *c, const SpellTemplate *sp) {
         send_text_to_client(c->sock, "[MAGIC] You cannot sustain another magical effect.");
         return;
     }
-    send_text_to_client(c->sock, "[MAGIC] %s: %+d %s for %d rounds.", sp->name, e->value,
-                        k_stat[e->stat], e->rounds);
+    send_text_to_client(c->sock, "[MAGIC] %s: %+d %s for %s.", sp->name, e->value,
+                        k_stat[e->stat], BEATS_TEXT(e->rounds));
     send_detailed_state(game, c);
 }
 

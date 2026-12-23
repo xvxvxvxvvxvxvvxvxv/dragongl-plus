@@ -99,7 +99,7 @@ bool cmd_inventory(Client *c, const char *cmd, Game *game) {
     (void)game;
     float w = get_current_weight(c);
     send_text_to_client(c->sock, "================ INVENTORY (%.1f/%.1f kg) ================", w,
-                        (float)(c->str * 5));
+                        get_carry_limit(c));
 
     ItemInstance *sl[] = {&c->slot_head,   &c->slot_neck,   &c->slot_body,  &c->slot_back,
                           &c->slot_hand_r, &c->slot_hand_l, &c->slot_hands, &c->slot_arm_r,

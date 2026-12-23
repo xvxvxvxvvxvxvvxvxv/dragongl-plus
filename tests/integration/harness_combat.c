@@ -374,12 +374,37 @@ int test_boss_and_event_kills(void) {
 /* Death in the dungeon: the character wakes in town with nothing, a
  * tombstone (memory and disk) and a ghost wait where it fell; only its
  * owner takes the tombstone back, then it disappears. */
+/* DragonGL+: up to MERCY_LEVEL a death costs nothing: no tombstone, no
+ * ghost, everything still worn and carried. */
+int test_young_hero_keeps_everything(void) {
+    hx_reset_world();
+    Client *c = hero(0, "young", FLOOR, CX, CY);
+    CHECK(c != NULL, "no player");
+    int sword = item_of(ITEM_WEAPON);
+    c->level = MERCY_LEVEL;
+    c->slot_hand_r = *give(c, sword, 1);
+    c->gold = 777;
+    int carried = c->backpack_count;
+    CHECK(player_killed(&g_game, c, "a rat"), "not spared");
+    CHECK(c->floor_id == 0 && c->hp == c->max_hp, "floor %d, HP %d", c->floor_id, c->hp);
+    CHECK(c->gold == 777 && c->backpack_count == carried && c->slot_hand_r.template_idx == sword,
+          "the young hero lost something");
+    for (int i = 0; i < MAX_TOMBSTONES; i++) {
+        CHECK(!g_game.tombstones[i].active, "a tombstone");
+    }
+    c->level = MERCY_LEVEL + 1;
+    c->floor_id = FLOOR;
+    CHECK(!player_killed(&g_game, c, "a rat") && c->gold == 0, "spared past the level");
+    return 0;
+}
+
 int test_death_and_tombstone(void) {
     hx_reset_world();
     remove_with_prefix("state-death_and_tombstone/saves", "tombstone_");
     Client *c = hero(0, "unlucky", FLOOR, CX, CY);
     Client *thief = hero(1, "thief", FLOOR, CX + 1, CY + 1);
     CHECK(c && thief, "no players");
+    c->level = MERCY_LEVEL + 1; /* DragonGL+: a younger hero keeps everything */
     int sword = item_of(ITEM_WEAPON);
     int potion = item_of(ITEM_CONSUMABLE);
     CHECK(sword >= 0 && potion >= 0, "no weapon or potion in the data");

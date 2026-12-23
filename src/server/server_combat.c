@@ -623,8 +623,8 @@ static int npc_blow(NPC *n, Client *c, bool is_crit) {
         send_text_to_client(c->sock, "[COMBAT] You resist (DC %d): you are not %s.", dc,
                             condition_to_name(cond));
     } else if (player_add_condition(c, cond, rounds, 0)) {
-        send_text_to_client(c->sock, "[STATE] %s's blow leaves you %s for %d rounds!", npc_name(n),
-                            condition_to_name(cond), rounds);
+        send_text_to_client(c->sock, "[STATE] %s's blow leaves you %s for %s!", npc_name(n),
+                            condition_to_name(cond), BEATS_TEXT(rounds));
     }
     return d;
 }
@@ -707,10 +707,10 @@ void perform_attack_npc(NPC *n, Client *c, Game *game) {
         /*Wear: 3% of the hits received cost the armour a point.*/
         wear_item(c, &c->slot_body, 3, "armor");
         if (c->hp <= 0) {
-            player_killed(game, c, npc_name(n));
+            bool spared = player_killed(game, c, npc_name(n));
             send_text_to_client(
                 c->sock,
-                "[SYSTEM] You died! The Arcane has returned you to town without your equipment!");
+                "%s", death_words(spared));
         }
     } else {
         clog_attack(npc_name(n), c->username, roll_v, n_bonus, p_ac, false, false, 0);

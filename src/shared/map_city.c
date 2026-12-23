@@ -21,6 +21,7 @@
 
 #include "map_internal.h"
 #include <math.h>
+#include <stdlib.h>
 
 float city_shop_angle(int slot) {
     return (float)((float)slot * (360.0f / 11.0f) * (M_PI / 180.0f));
@@ -157,4 +158,37 @@ void generate_city(Map *map) {
     map_fill_rect(map, cx - 2, cy - 2, 5, 5, VOXEL_MARBLE);
     map_fill_rect(map, cx - 1, cy - 1, 3, 3, VOXEL_COBBLE);
     map->data[0][cy][cx] = VOXEL_STAIRS_DOWN;
+}
+
+/*--- What a client needs to draw the buildings ---*/
+
+int city_building_count(void) {
+    return 11 + (int)(sizeof(k_temples) / sizeof(k_temples[0]));
+}
+
+CityBuilding city_building(int i) {
+    CityBuilding b;
+    if (i < 11) {
+        int cx = MAP_CENTER_X, cy = MAP_CENTER_Y;
+        float angle = city_shop_angle(i);
+        int sx = cx + (int)(cosf(angle) * 26.0f), sy = cy + (int)(sinf(angle) * 26.0f);
+        int dx = cx - sx, dy = cy - sy;
+        b.is_temple = false;
+        b.x = sx - 4;
+        b.y = sy - 4;
+        b.size = 9;
+        b.door_x = abs(dx) > abs(dy) ? (dx > 0 ? sx + 4 : sx - 4) : sx;
+        b.door_y = abs(dx) > abs(dy) ? sy : (dy > 0 ? sy + 4 : sy - 4);
+        b.crystal = VOXEL_FLOOR;
+        return b;
+    }
+    const CityTemple *t = &k_temples[i - 11];
+    b.is_temple = true;
+    b.x = t->x;
+    b.y = t->y;
+    b.size = 11;
+    b.door_x = t->door_x;
+    b.door_y = t->door_y;
+    b.crystal = t->crystal;
+    return b;
 }

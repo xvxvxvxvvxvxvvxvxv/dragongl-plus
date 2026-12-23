@@ -20,7 +20,7 @@
 /*
  * server_metrics.h - How long the server takes to do its work.
  *
- * The main loop records the duration of every round (update_world) and of
+ * The main loop records the duration of every step of the world (world_advance) and of
  * every pass of the event loop (messages served, round, flush). The
  * durations go into two histograms each: one for the life of the process
  * and one for the current reporting window, emptied by metrics_log().
@@ -37,7 +37,7 @@
 
 /*What is measured.*/
 typedef enum {
-    METRIC_TICK, /*one round of the game: update_world()*/
+    METRIC_TICK, /*one step of the world: world_advance()*/
     METRIC_LOOP, /*one pass of the event loop, the wait in epoll excluded*/
     METRIC_SERIES
 } MetricSeries;

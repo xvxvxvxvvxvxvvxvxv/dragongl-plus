@@ -89,7 +89,9 @@ typedef struct {
     int path[2048];            /*x,y pairs*/
     int path_len, path_pos;
     bool traveling;            /*long auto-walk started from the map*/
+    bool exploring;            /*walking into the dark by itself*/
     int path_target_id;        /*bump this entity at the end of the path*/
+    float step_s;           /*length of the current step*/
     double next_step_time;
     char spell_hotbar[HOTBAR_SPELLS][40];
     bool dead;
@@ -128,6 +130,13 @@ void app_send(const char *fmt, ...);
 void app_apply_video_settings(void);
 /*Auto-walk to an explored tile (map window): stops when enemies show up.*/
 bool app_travel_to(int tx, int ty);
+/*Walk to a tile or, when someone stands there, up to them (and talk, trade
+ * or fight).*/
+bool app_walk_to(int tx, int ty); /*false: no known way*/
+/*Takes the stairs the hero stands on: a step off them and one back.*/
+void app_stairs_here(void);
+/*Walks where the map is still dark, until a foe or the stairs come in sight.*/
+void app_explore(void);
 
 /*screens.c*/
 void screens_draw(void);

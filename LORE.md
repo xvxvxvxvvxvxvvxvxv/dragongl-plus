@@ -234,8 +234,18 @@ Choose from 12 distinct classes with unique tactical roles.
 
 Dragon GL implements a vital and tactical simulation system that goes beyond simple damage calculation, integrating physical and mental states that directly influence gameplay.
 
-### 0. Time: Rounds
-The world lives in **rounds**: the server plays one every **200 ms** (5 a second), whatever the players do. Conditions, spells, potions, light, hunger and the monsters' energy all count rounds. The game clock (the HUD's time of day) advances one minute a round: a day lasts 1440 rounds, about 5 real minutes.
+### 0. Time: Real Time
+The world runs in **real time**: there is no turn and no global tick. What a player does happens when he does it, and every creature follows **its own clock**: it looks around, takes a step when its last one is over, and strikes the moment something is in reach and its last blow is over. A creature that has just walked up draws back first, for a little more than one of its steps and half the time between its blows: long enough to see it, hit first or step away. A pack of wolves moves like a pack, not in step, and goes round a companion who is in the way, until three of them are on the same character: the others wait for a place. Ten seconds after everybody has left a floor its creatures are back in their places, with their wounds: no pack waits at the stairs for whoever went home to heal.
+
+| Speed (bestiary) | One step | Between two blows |
+| :--- | :--- | :--- |
+| 1 (slow) | 0.9 s | 2 s |
+| 2 (normal) | 0.6 s | 1 s |
+| 3 (fast) | 0.42 s | 0.67 s |
+
+A character walks 5 tiles a second (10 when hasted): he can always run away. What a creature does reaches the DragonGL+ clients the moment it happens.
+
+Durations are written in **rounds**, a unit of **200 ms** (5 a second): conditions, spells, potions, light and hunger count them, each creature from its own start. The game clock (the HUD's time of day) advances one minute a round: a day lasts 1440 rounds, about 5 real minutes.
 
 The durations in the descriptions of spells and magic items (*"1 minute"*, *"1 hour"*) are tabletop times: the game plays them on its own scale, the same for both. **1 minute is 10 rounds** (2 real seconds), and the longest effects (*"1 hour"*, *"8 hours"*, *"24 hours"*) last **100 rounds** (20 real seconds); shorter spans in between (*"10 minutes"*: 30 rounds). The effect's own line (the spell, the potion) tells how many rounds it lasts when it starts.
 
@@ -482,6 +492,8 @@ python3 tools/analyze_balance.py /path/to/combat_log.json
 - **Server-Generated World Events:** The engine automatically and periodically triggers global "Invasion Events". If players on the same floor collaborate to kill a specified number of monsters within a time limit, everyone is rewarded with a shower of extra gold coins: 500 gold to each defender, that is every character who killed one of the invaders, and his party on the floor at that moment, still on the floor when the invasion is stopped. A character idle on the floor gets nothing.
 - **Synchronous Trade System:** Players can securely trade gold and items using a two-phase State-Machine (mutual offer and acceptance), preventing scams or theft via ground drops.
 - **Soul Retrieval (Death System):** When a player dies, the save file is not reloaded but the mortal remains are temporarily lost. The entire backpack and gold are transformed into a Ghost NPC at the location of death. The player resurrects naked at the Sanctuary (Floor 0) and must venture down again, at their own risk, to defeat their own ghost (or the ghost of another unfortunate player) and regain possession of the loot.
+- **Mercy for the Young (DragonGL+):** Up to level 3 a character who falls keeps everything: he wakes up at the Sanctuary with his gear, his gold and his backpack. From level 4 on the rule above applies.
+- **Gifts and Load (DragonGL+):** Of the six ability rolls of a new character the best goes to the ability his class lives by and the second best to Constitution. He carries 25 kg plus 5 kg per point of Strength before slowing down.
 - **Global Leaderboard:** A `top` command allows checking the best players currently on the server based on accumulated Experience Points and defeated Bosses. The conquerors of the dungeon come first, with the date of their conquest (*"CONQUEROR 2026-11-21"*), and the board counts them.
 - **Player Messaging:** Private messages (`msg`/`tell`/`whisper`), local floor chat (`say`/`shout`, 12-tile radius), an online player list (`who`), and a persistent per-player block list (`block`/`unblock`/`blocks`) with anti-spam rate limiting.
 

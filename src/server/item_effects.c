@@ -440,8 +440,8 @@ static void use_harm(Client *c, const ItemTemplate *t, int rounds) {
         return;
     }
     if (player_add_condition(c, u->condition, rounds, 0)) {
-        send_text_to_client(c->sock, "[ITEM] You are %s for %d rounds.",
-                            condition_to_name(u->condition), rounds);
+        send_text_to_client(c->sock, "[ITEM] You are %s for %s.",
+                            condition_to_name(u->condition), BEATS_TEXT(rounds));
     }
 }
 
@@ -510,8 +510,8 @@ bool item_use_apply(Game *game, Client *c, const ItemTemplate *t) {
     use_harm(c, t, rounds);
     use_bonuses(c, u, rounds);
     if (rounds > 0 && !u->heal.count) {
-        send_text_to_client(c->sock, "[ITEM] You use %s: its magic lasts %d rounds.", t->name,
-                            rounds);
+        send_text_to_client(c->sock, "[ITEM] You use %s: its magic lasts %s.", t->name,
+                            BEATS_TEXT(rounds));
     }
     send_detailed_state(game, c);
     return true;

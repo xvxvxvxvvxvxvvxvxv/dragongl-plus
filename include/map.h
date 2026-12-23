@@ -164,4 +164,16 @@ int map_wall_up_obsidian(Map *map);
  * same angle, so the computation lives here only. */
 float city_shop_angle(int slot);
 
+/*A building of floor 0, for the client that draws the village: the 11
+ * shops (index = slot), then the temples of the classes. (x, y) is its
+ * corner, size its side in tiles.*/
+typedef struct {
+    bool is_temple;
+    int x, y, size;
+    int door_x, door_y;
+    VoxelType crystal; /*a temple's stone*/
+} CityBuilding;
+int city_building_count(void);
+CityBuilding city_building(int i);
+
 #endif

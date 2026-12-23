@@ -19,8 +19,8 @@
 
 /*Procedural material library: every surface texture of the game is
  * GENERATED at start-up (tileable noise, Voronoi, brick/plank patterns),
- * so the client ships no image assets at all. The result is one RGBA
- * texture array (one layer per material).*/
+ * so the client ships no image assets at all. The result is two RGBA
+ * texture arrays (colour and surface), one layer per material.*/
 #ifndef TEXTURES_H
 #define TEXTURES_H
 
@@ -69,13 +69,25 @@ enum {
     MAT_GOLD,
     MAT_PAPER,
     MAT_FLAME,     /*flame tongue sprite, alpha*/
+    MAT_PLASTER,
+    MAT_TIMBER,
+    MAT_THATCH,
+    MAT_MOSS,
+    MAT_LEAVES,    /*spray of leaves, alpha: tree crowns and bushes*/
+    MAT_BLADES,    /*tuft of grass, alpha*/
+    MAT_FLOWER,    /*flower head, alpha*/
     MAT_COUNT
 };
 
-#define MAT_TEX_SIZE 128
+#define MAT_TEX_SIZE 256
 
-/*Generate all layers: returns a malloc'ed buffer of
+/*Generate all layers (several threads): returns the colours, and in
+ * *surface the normals, relief and roughness; each a malloc'ed buffer of
  * MAT_COUNT * MAT_TEX_SIZE * MAT_TEX_SIZE * 4 bytes (layer-major).*/
-uint8_t *textures_generate(void);
+uint8_t *textures_generate(uint8_t **surface);
+
+/*Specular strength and roughness of every material, packed for the
+ * scene uniforms (2 materials per vec4): out[m*2], out[m*2+1].*/
+void textures_material_params(float *out, int max_materials);
 
 #endif

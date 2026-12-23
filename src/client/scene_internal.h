@@ -43,9 +43,11 @@ bool tile_walkable(TileType t);
 uint32_t crystal_color(TileType t);
 void world_reset(bool town);
 bool world_is_town(void);
-bool world_update(const TileType map[MAP_HEIGHT][MAP_WIDTH], uint32_t map_version, float fx, float fz, int radius);
-const Mesh *world_mesh(uint32_t *version);
+void world_update(const TileType map[MAP_HEIGHT][MAP_WIDTH], uint32_t map_version, float fx, float fz, int radius, int quality);
+const GfxChunk *world_chunks(uint32_t *n, const m4 *viewproj);
 void world_append_trans(Mesh *dst);
+void world_append_roofs(Mesh *dst, float px, float pz, float dt);
+float world_ground_y(float x, float z);
 int world_collect_lights(GfxLight *out, int max, float px, float pz, float radius);
 int world_collect_emitters(WorldEmitter *out, int max, float px, float pz, float radius);
 
@@ -68,6 +70,7 @@ typedef struct {
     int weapon;
     bool shield, helm, cape, is_boss;
     float fade;      /*1 = opaque; < 1 = dying (drawn translucent)*/
+    int lod;         /*0 = full detail, 1, 2 = far away*/
 } ModelParams;
 
 typedef struct {

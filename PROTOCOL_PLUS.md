@@ -29,7 +29,7 @@ payload must decode completely. Codec: `include/wire_plus.h`, `src/shared/wire_p
 | 258 | `PLUS_INVENTORY` | when backpack, belt or equipment change | `u8` count (≤ 64), `f32` weight, `f32` capacity (kg), then per item: `str(48)` name, `u8` category, `u8` where, `u8` slot, `u8` flags, `u16` quantity, `i16` durability, `i16` max durability, `i16` damage dice count and sides, `i16` AC, `i16` heal, `i16` light, `u32` value, `f32` weight |
 | 259 | `PLUS_SHOP` | when the hero talks to a merchant, the stock changes, or the hero steps away (merchant id 0: closed) | `i32` merchant id, `str(64)` shop name, `u8` count (≤ 50), then per item: `str(40)` name, `str(12)` type, `str(24)` stats, `u32` price, `i16` stock, `u8` category |
 | 260 | `PLUS_SPELLBOOK` | when the known spells change | `u16` count (≤ 160), then per spell: `str(40)` name, `i8` level, `u8` target, `u8` effect, `u8` damage type, `i16` range, `i16` radius |
-| 261 | `PLUS_GAME_EVENT` | attacks, kills, spell damage, level up, death, boss defeated | `u8` type (`GEV_*`), `i32` source id, `i32` target id, `i32` value, `i16` x, `i16` y |
+| 261 | `PLUS_GAME_EVENT` | attacks, kills, spell damage, level up, death, boss defeated | `u8` type (`GEV_*`), `i32` source id, `i32` target id, `i32` value, `i16` x, `i16` y. For a death, value is the floor of the tombstone at x, y, or 0 when the hero kept everything |
 
 Inventory, spellbook, progress and shop are sent only when they change (a hash per
 client in `src/server/server_plus.c`).

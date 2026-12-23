@@ -389,12 +389,17 @@ static void roll_abilities(Client *c) {
         bonus[4] += SUBRACES[st].wis_bonus;
         bonus[5] += SUBRACES[st].cha_bonus;
     }
-    c->str = clamp_stat(rules_roll_dice(3, 6) + bonus[0]);
-    c->dex = clamp_stat(rules_roll_dice(3, 6) + bonus[1]);
-    c->con = clamp_stat(rules_roll_dice(3, 6) + bonus[2]);
-    c->intel = clamp_stat(rules_roll_dice(3, 6) + bonus[3]);
-    c->wis = clamp_stat(rules_roll_dice(3, 6) + bonus[4]);
-    c->cha = clamp_stat(rules_roll_dice(3, 6) + bonus[5]);
+    int roll[6];
+    for (int i = 0; i < 6; i++) {
+        roll[i] = rules_roll_dice(3, 6);
+    }
+    gift_scores(roll, c->class_id); /*DragonGL+*/
+    c->str = clamp_stat(roll[0] + bonus[0]);
+    c->dex = clamp_stat(roll[1] + bonus[1]);
+    c->con = clamp_stat(roll[2] + bonus[2]);
+    c->intel = clamp_stat(roll[3] + bonus[3]);
+    c->wis = clamp_stat(roll[4] + bonus[4]);
+    c->cha = clamp_stat(roll[5] + bonus[5]);
 }
 
 /*Slots of a new character, all of them full.*/
