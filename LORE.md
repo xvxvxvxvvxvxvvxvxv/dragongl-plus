@@ -235,7 +235,7 @@ Choose from 12 distinct classes with unique tactical roles.
 Dragon GL implements a vital and tactical simulation system that goes beyond simple damage calculation, integrating physical and mental states that directly influence gameplay.
 
 ### 0. Time: Real Time
-The world runs in **real time**: there is no turn and no global tick. What a player does happens when he does it, and every creature follows **its own clock**: it looks around, takes a step when its last one is over, and strikes the moment something is in reach and its last blow is over. A pack of wolves moves like a pack, not in step, and goes round a companion who is in the way.
+The world runs in **real time**: there is no turn and no global tick. What a player does happens when he does it, and every creature follows **its own clock**: it looks around, takes a step when its last one is over, and strikes the moment something is in reach and its last blow is over. A creature that has just walked up draws back first, for a little more than one of its steps and half the time between its blows: long enough to see it, hit first or step away. A pack of wolves moves like a pack, not in step, and goes round a companion who is in the way, until three of them are on the same character: the others wait for a place. Ten seconds after everybody has left a floor its creatures are back in their places, with their wounds: no pack waits at the stairs for whoever went home to heal.
 
 | Speed (bestiary) | One step | Between two blows |
 | :--- | :--- | :--- |

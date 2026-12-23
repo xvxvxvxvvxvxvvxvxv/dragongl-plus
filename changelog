@@ -4,6 +4,10 @@
   happens. The client shows a step when the key goes down and draws every
   movement continuously. Rounds stay as the unit of the data (200 ms); what
   the players read is in seconds and minutes.
+- MONSTERS: a creature that has just walked up draws back before its first
+  blow; at most three go round to surround a character; ten seconds after
+  everybody has left a floor they are back in their places, and no longer
+  wait at the stairs for whoever went home to heal.
 - GRAPHICS: a new world. Smooth walls, shores and floors that blend into one
   another instead of blocks, new water, lava, trees, grass, houses, temples
   and furnishings; every hero and creature is a smooth, jointed model that

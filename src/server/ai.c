@@ -327,9 +327,7 @@ static bool npc_in_reach(const NPC *npc, const Client *target) {
 
 /*The way is taken: a free tile next to it that is not farther from the
  * target (one axis per step, like A*).*/
-#ifndef RING_MAX
-#define RING_MAX 3
-#endif
+#define RING_MAX 3 /*creatures that go round to get at one character*/
 
 /*Creatures next to him already.*/
 static int foes_around(Game *game, const Client *target) {

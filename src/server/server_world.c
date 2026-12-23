@@ -771,18 +771,15 @@ static void awake_floors(const Client *clients, bool awake[MAX_FLOORS]) {
  *
  * Speed of the bestiary: 1 slow, 2 normal, 3 fast.*/
 
-#ifndef STEP_SLOW
+/*Milliseconds of one step, by speed; of two blows, shared by the speed; and
+ * the part of it a creature waits before its first blow. Checked with the
+ * campaign simulation: slower than this, the dungeon is too easy.*/
 #define STEP_SLOW    900
 #define STEP_NORMAL  600
 #define STEP_FAST    420
 #define STEP_FASTEST 340
-#endif
-#ifndef BLOW_MS
-#define BLOW_MS 2000
-#endif
-#ifndef WINDUP_PCT
-#define WINDUP_PCT 60
-#endif
+#define BLOW_MS      2000
+#define WINDUP_PCT   60
 
 /*Between two blows of the same creature.*/
 static int npc_act_interval(const NPC *n) {
