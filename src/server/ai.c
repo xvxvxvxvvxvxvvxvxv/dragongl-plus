@@ -327,8 +327,33 @@ static bool npc_in_reach(const NPC *npc, const Client *target) {
 
 /*The way is taken: a free tile next to it that is not farther from the
  * target (one axis per step, like A*).*/
+#ifndef RING_MAX
+#define RING_MAX 3
+#endif
+
+/*Creatures next to him already.*/
+static int foes_around(Game *game, const Client *target) {
+    const Floor *floor = &game->world->floors[target->floor_id];
+    int count = 0;
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            int x = target->x + dx, y = target->y + dy;
+            if ((dx || dy) && x >= 0 && y >= 0 && x < MAP_WIDTH && y < MAP_HEIGHT) {
+                const NPC *n = floor->entity_grid[y][x]
+                                   ? npc_by_entity_id(game, floor->entity_grid[y][x])
+                                   : NULL;
+                count += n != NULL && n->active && !npc_is_ally(n);
+            }
+        }
+    }
+    return count;
+}
+
 static void step_around(Game *game, NPC *npc, const Client *target, Client *clients,
                         int num_clients) {
+    if (foes_around(game, target) >= RING_MAX) {
+        return; /*enough of them on him: wait for a place, leave him a way out*/
+    }
     static const int k_step[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
     const Map *map = &game->world->floors[npc->floor_id].map;
     int dx0 = abs(target->x - npc->x), dy0 = abs(target->y - npc->y);
