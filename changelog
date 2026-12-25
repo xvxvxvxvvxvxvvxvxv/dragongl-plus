@@ -1,3 +1,8 @@
+* Fri Dec 25 2026 DragonGL+ - 2026.12.25.01
+- DOCS: the dragongl_server man page did not list --local, --stop-file
+  and --import-legacy, which --help shows (the options Play Solo starts
+  the server with). It now describes them and DRAGONGL_IMPORT_PASSWORD.
+
 * Wed Dec 23 2026 DragonGL+ - 2026.12.23.01
 - REAL TIME: the server has no global tick any more. Every creature and
   character has its own clocks, and what one does is sent the moment it
