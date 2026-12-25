@@ -19,6 +19,11 @@ dragongl_server \- Dragon GL master game server
 .I file
 .B \-\-tls\-key
 .IR file ]
+.RB [ \-\-local ]
+.RB [ \-\-stop\-file
+.IR file ]
+.RB [ \-\-import\-legacy
+.IR dir ]
 .RB [ \-h | \-\-help ]
 .RB [ \-V | \-\-version ]
 .SH DESCRIPTION
@@ -112,6 +117,28 @@ of the state directory, and creates them at the first start (an ECDSA
 P-256 key and a self-signed certificate for the host name, valid 10
 years). A warning is printed if the key is readable by group or others.
 .TP
+.B \-\-local
+Listen on the loopback address (127.0.0.1) only, so that no other
+computer can connect: the private server that the client starts for
+"Play Solo".
+.TP
+.BI \-\-stop\-file " file"
+Check about once a second whether
+.I file
+exists; when it appears, save the world, the NPCs and the characters
+online and exit with status 0, as on SIGTERM.
+.TP
+.BI \-\-import\-legacy " dir"
+At start-up, import the characters of DragonGL+ 2026.10 found in
+.I dir
+(files
+.IR <name>.save
+of the old format). A character that already exists is never replaced,
+and the old files are left where they are. The old passwords cannot be
+converted: every imported character gets the password in
+.BR DRAGONGL_IMPORT_PASSWORD ;
+without a valid one nothing is imported.
+.TP
 .B \-\-print\-commands
 Write the reference of the game commands (Markdown, generated from the
 command table) to standard output and exit. It must be the only argument.
@@ -144,9 +171,14 @@ Dungeon Master password, used when
 is not given. Optional: without it the
 .B dm
 account is disabled.
+.TP
+.B DRAGONGL_IMPORT_PASSWORD
+The password given to every character imported with
+.BR \-\-import\-legacy .
 .SH EXIT STATUS
 .B 0
-on a normal shutdown (SIGINT/SIGTERM: characters online are saved first),
+on a normal shutdown (SIGINT/SIGTERM or the stop file: characters online
+are saved first),
 .B 1
 on a start-up error (port in use, invalid game data, the new world cannot
 be saved),
